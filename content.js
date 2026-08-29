@@ -1,13 +1,8 @@
-// content.js - X Timeline Collector & Auto Liker Pro
-// 负责：采集、过滤、自动滚动、条件点赞
+// content.js - X Timeline Collector & Auto Liker Pro v3.0
+// 负责：采集、过滤、正则、打标签、采样、自动滚动、条件点赞、健康检测、完整元数据
 
 (function () {
   'use strict';
-
-  const STORAGE_KEY = 'collectedLinks';
-  const CONFIG_KEY = 'config';
-  const LOG_KEY = 'operationLogs';
-  const DAILY_LIKE_KEY = 'dailyLikeCount';
 
   const DEFAULT_CONFIG = {
     autoCollect: true,
@@ -27,24 +22,25 @@
     timeWindowHours: 0,
     likeCondition: 'all',
     likeDailyLimit: 0,
-    webhookEnabled: false,
-    webhookUrl: '',
-    autoExportEnabled: false,
-    autoExportHour: '09:00',
-    autoExportFormat: 'json',
-    exportUnseenOnly: true,
+    regexEnabled: false,
+    regexInclude: '',
+    regexExclude: '',
+    sampleEvery: 0,
+    tagRules: '',
+    healthCheckEnabled: true,
   };
 
   let config = { ...DEFAULT_CONFIG };
-  let collected = [];
-  let collectedMap = new Map();
-  let likeQueue = [];
-  let isLiking = false;
   let observer = null;
   let scrollCount = 0;
   let scrollTimer = null;
   let scrollStartTime = 0;
   let dailyLikes = 0;
+  let sampleCounter = 0;
+  let healthFailCount = 0;
+  let healthTimer = null;
+
+  const CORE_SELECTORS = ['article', '[data-testid="tweetText"]'];
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,7 +52,7 @@
 
   function log(type, message) {
     try {
-      chrome.runtime.sendMessage({ type: 'ADD_LOG', logType: type, message });
+      chrome.runtime.sendMessage({ type: 'ADD_LOG', logType: type, message }).catch(() => {});
     } catch (e) {
       // ignore
     }
@@ -69,49 +65,38 @@
     return num || 0;
   }
 
-  function loadConfig() {
-    return new Promise((resolve) => {
-      chrome.storage.sync.get({ config: DEFAULT_CONFIG }, (data) => {
-        config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
-        resolve(config);
-      });
-    });
+  function safeRegex(pattern) {
+    if (!pattern || pattern.length > 200) return null;
+    try {
+      return new RegExp(pattern, 'i');
+    } catch (e) {
+      return null;
+    }
   }
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'sync' && changes.config) {
-      const oldAutoScroll = config.autoScroll;
-      config = { ...DEFAULT_CONFIG, ...(changes.config.newValue || {}) };
-      if (config.autoScroll && !oldAutoScroll) {
-        startAutoScroll();
-      } else if (!config.autoScroll && oldAutoScroll) {
-        stopAutoScroll();
-      }
-    }
-    if (area === 'local' && changes[STORAGE_KEY]) {
-      collected = changes[STORAGE_KEY].newValue || [];
-      collectedMap = new Map(collected.map((item) => [item.id, item]));
-    }
-  });
-
-  function loadCollected() {
+  function loadConfig() {
     return new Promise((resolve) => {
-      chrome.storage.local.get({ [STORAGE_KEY]: [] }, (data) => {
-        collected = data[STORAGE_KEY] || [];
-        collectedMap = new Map(collected.map((item) => [item.id, item]));
-        resolve(collected);
+      chrome.runtime.sendMessage({ type: 'GET_CONFIG' }, (resp) => {
+        if (resp && resp.ok) {
+          config = { ...DEFAULT_CONFIG, ...resp.config };
+        } else {
+          chrome.storage.sync.get({ config: DEFAULT_CONFIG }, (data) => {
+            config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
+          });
+        }
+        resolve(config);
       });
     });
   }
 
   function loadDailyLikes() {
     return new Promise((resolve) => {
-      chrome.storage.local.get({ [DAILY_LIKE_KEY]: { date: '', count: 0 } }, (data) => {
-        const rec = data[DAILY_LIKE_KEY] || { date: '', count: 0 };
+      chrome.storage.local.get({ dailyLikeCount: { date: '', count: 0 } }, (data) => {
+        const rec = data.dailyLikeCount || { date: '', count: 0 };
         const today = new Date().toDateString();
         if (rec.date !== today) {
           dailyLikes = 0;
-          chrome.storage.local.set({ [DAILY_LIKE_KEY]: { date: today, count: 0 } });
+          chrome.storage.local.set({ dailyLikeCount: { date: today, count: 0 } });
         } else {
           dailyLikes = rec.count || 0;
         }
@@ -120,17 +105,13 @@
     });
   }
 
-  function persistCollected() {
-    chrome.storage.local.set({ [STORAGE_KEY]: collected });
-    chrome.runtime.sendMessage({ type: 'COLLECTED_UPDATED', count: collected.length }).catch(() => {});
-  }
-
   function incrementDailyLikes() {
     dailyLikes++;
     const today = new Date().toDateString();
-    chrome.storage.local.set({ [DAILY_LIKE_KEY]: { date: today, count: dailyLikes } });
+    chrome.storage.local.set({ dailyLikeCount: { date: today, count: dailyLikes } });
   }
 
+  // ========== 元数据提取 ==========
   function extractAuthor(article) {
     try {
       const links = article.querySelectorAll('a[href^="/"]');
@@ -151,7 +132,7 @@
   function extractText(article) {
     try {
       const el = article.querySelector('[data-testid="tweetText"]');
-      return (el && el.textContent) ? el.textContent.trim().slice(0, 200) : '';
+      return (el && el.textContent) ? el.textContent.trim() : '';
     } catch (e) {
       return '';
     }
@@ -192,6 +173,95 @@
     return `${base}/status/${statusId}`;
   }
 
+  function extractImages(article) {
+    const images = [];
+    try {
+      article.querySelectorAll('img[src*="pbs.twimg.com"]').forEach((img) => {
+        const src = img.src || '';
+        if (src && !images.includes(src)) {
+          images.push(src.replace(/&format=[^&]+/, '') + '&format=jpg');
+        }
+      });
+      // 去重
+      return [...new Set(images)];
+    } catch (e) {
+      return images;
+    }
+  }
+
+  function extractVideo(article) {
+    try {
+      const video = article.querySelector('video');
+      if (video && video.src) return video.src;
+      const poster = article.querySelector('[data-testid="videoPlayer"] img');
+      if (poster && poster.src) return poster.src.replace(/\.jpg.*/, '.mp4');
+    } catch (e) {
+      // ignore
+    }
+    return '';
+  }
+
+  function extractExternalLinks(article) {
+    const links = [];
+    try {
+      article.querySelectorAll('a[href^="http"]').forEach((a) => {
+        const href = a.href || '';
+        if (href.includes('x.com/') || href.includes('twitter.com/')) return;
+        if (!links.includes(href)) links.push(href);
+      });
+    } catch (e) {
+      // ignore
+    }
+    return links.slice(0, 5);
+  }
+
+  function extractQuotedTweetId(article) {
+    try {
+      const quoteLinks = article.querySelectorAll('a[href*="/status/"]');
+      const statusIds = [];
+      quoteLinks.forEach((a) => {
+        const href = a.href || '';
+        const m = href.match(/status\/(\d+)/);
+        if (m) statusIds.push(m[1]);
+      });
+      if (statusIds.length > 1) {
+        return statusIds[statusIds.length - 1];
+      }
+    } catch (e) {
+      // ignore
+    }
+    return '';
+  }
+
+  function extractHashtags(text) {
+    const tags = [];
+    const re = /#([\w\u4e00-\u9fa5]+)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (!tags.includes(m[1])) tags.push(m[1]);
+    }
+    return tags;
+  }
+
+  function extractMentions(text) {
+    const mentions = [];
+    const re = /@([A-Za-z0-9_]+)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (!mentions.includes(m[1])) mentions.push(m[1]);
+    }
+    return mentions;
+  }
+
+  function extractIsRetweet(article) {
+    try {
+      return !!article.querySelector('[data-testid="socialContext"]');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ========== 广告检测 ==========
   function isPromotedArticle(article) {
     if (!config.skipAds) return false;
     try {
@@ -204,7 +274,37 @@
     return false;
   }
 
-  function passesFilters(article, info) {
+  // ========== 过滤与标签 ==========
+  function parseTagRules() {
+    const rules = [];
+    if (!config.tagRules) return rules;
+    // 格式: 标签:关键词1,关键词2;标签2:关键词3
+    const parts = config.tagRules.split(';');
+    for (const part of parts) {
+      const colonIdx = part.indexOf(':');
+      if (colonIdx === -1) continue;
+      const tag = part.slice(0, colonIdx).trim();
+      const keywords = part.slice(colonIdx + 1).split(',').map((s) => s.trim()).filter(Boolean);
+      if (tag && keywords.length > 0) {
+        rules.push({ tag, keywords });
+      }
+    }
+    return rules;
+  }
+
+  function applyTagRules(text) {
+    const tags = [];
+    const rules = parseTagRules();
+    const textLower = text.toLowerCase();
+    for (const rule of rules) {
+      if (rule.keywords.some((k) => textLower.includes(k.toLowerCase()))) {
+        if (!tags.includes(rule.tag)) tags.push(rule.tag);
+      }
+    }
+    return tags;
+  }
+
+  function passesFilters(info) {
     const wl = config.authorWhitelist.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
     const bl = config.authorBlacklist.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
     const kwInclude = config.keywordInclude.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -217,6 +317,19 @@
     if (bl.length > 0 && bl.includes(authorLower)) return false;
     if (kwInclude.length > 0 && !kwInclude.some((k) => textLower.includes(k))) return false;
     if (kwExclude.length > 0 && kwExclude.some((k) => textLower.includes(k))) return false;
+
+    // 正则过滤
+    if (config.regexEnabled) {
+      if (config.regexInclude) {
+        const re = safeRegex(config.regexInclude);
+        if (re && !re.test(info.text)) return false;
+      }
+      if (config.regexExclude) {
+        const re = safeRegex(config.regexExclude);
+        if (re && re.test(info.text)) return false;
+      }
+    }
+
     if (config.minLikes > 0 && info.likes < config.minLikes) return false;
     if (config.minRetweets > 0 && info.retweets < config.minRetweets) return false;
     if (config.minReplies > 0 && info.replies < config.minReplies) return false;
@@ -227,13 +340,21 @@
     return true;
   }
 
+  // ========== 采集 ==========
   function collectArticle(article) {
     if (!config.autoCollect) return null;
     if (isPromotedArticle(article)) return null;
 
     const statusId = extractStatusId(article);
     if (!statusId) return null;
-    if (collectedMap.has(statusId)) return null;
+
+    // 采样模式
+    if (config.sampleEvery > 0) {
+      sampleCounter++;
+      if (sampleCounter % config.sampleEvery !== 0) {
+        return null;
+      }
+    }
 
     const author = extractAuthor(article);
     const text = extractText(article);
@@ -242,7 +363,17 @@
     const url = buildUrl(article, statusId);
 
     const info = { author, text, timestamp, ...metrics };
-    if (!passesFilters(article, info)) return null;
+    if (!passesFilters(info)) return null;
+
+    // 完整元数据
+    const images = extractImages(article);
+    const video = extractVideo(article);
+    const externalLinks = extractExternalLinks(article);
+    const quotedTweetId = extractQuotedTweetId(article);
+    const hashtags = extractHashtags(text);
+    const mentions = extractMentions(text);
+    const isRetweet = extractIsRetweet(article);
+    const tags = applyTagRules(text);
 
     const item = {
       id: statusId,
@@ -255,19 +386,18 @@
       replies: metrics.replies,
       collectedAt: Date.now(),
       exported: false,
+      tags,
+      hashtags,
+      mentions,
+      images,
+      video,
+      externalLinks,
+      quotedTweetId,
+      isRetweet,
     };
 
-    collected.push(item);
-    collectedMap.set(statusId, item);
-    persistCollected();
-    console.log('[XCollector] 收集:', url);
-
-    if (config.webhookEnabled && config.webhookUrl) {
-      chrome.runtime.sendMessage({
-        type: 'WEBHOOK_PUSH',
-        payload: { count: 1, items: [item] },
-      }).catch(() => {});
-    }
+    // 发送给 background 写入 IndexedDB
+    chrome.runtime.sendMessage({ type: 'DB_ADD_TWEET', item }).catch(() => {});
 
     return item;
   }
@@ -285,6 +415,7 @@
     }
   }
 
+  // ========== 条件点赞 ==========
   function shouldLike(article, item) {
     if (!config.autoLike) return false;
     if (config.likeDailyLimit > 0 && dailyLikes >= config.likeDailyLimit) return false;
@@ -305,48 +436,34 @@
     if (article.dataset.xcollectorLiked === '1') return;
     if (!shouldLike(article, item)) return;
     article.dataset.xcollectorLiked = '1';
-    likeQueue.push({ article, item });
-    if (!isLiking) processLikeQueue();
+    processLike(article, item);
   }
 
-  async function processLikeQueue() {
-    if (isLiking) return;
-    isLiking = true;
-
-    while (likeQueue.length > 0) {
-      if (!config.autoLike) {
-        likeQueue = [];
-        break;
-      }
+  async function processLike(article, item) {
+    try {
       if (config.likeDailyLimit > 0 && dailyLikes >= config.likeDailyLimit) {
-        log('like_limit', '达到每日点赞上限，停止点赞');
-        likeQueue = [];
-        break;
+        log('like_limit', '达到每日点赞上限');
+        return;
       }
-
-      const { article, item } = likeQueue.shift();
-      try {
-        const btn = article.querySelector('[data-testid="like"]');
-        if (btn && document.contains(article)) {
-          const ariaPressed = btn.getAttribute('aria-pressed');
-          const label = (btn.getAttribute('aria-label') || '').toLowerCase();
-          const alreadyLiked = ariaPressed === 'true' || label.includes('unlike') || label.includes('取消喜欢');
-          if (!alreadyLiked) {
-            btn.click();
-            incrementDailyLikes();
-            log('like', `点赞 ${item.url}（今日第 ${dailyLikes} 个）`);
-            await sleep(randomDelay());
-          }
+      const btn = article.querySelector('[data-testid="like"]');
+      if (btn && document.contains(article)) {
+        const ariaPressed = btn.getAttribute('aria-pressed');
+        const label = (btn.getAttribute('aria-label') || '').toLowerCase();
+        const alreadyLiked = ariaPressed === 'true' || label.includes('unlike') || label.includes('取消喜欢');
+        if (!alreadyLiked) {
+          btn.click();
+          incrementDailyLikes();
+          log('like', `点赞 ${item.url}（今日第 ${dailyLikes} 个）`);
+          await sleep(randomDelay());
         }
-      } catch (e) {
-        log('error', `点赞失败: ${e.message}`);
       }
-      await sleep(randomDelay() * 0.5 + 500);
+    } catch (e) {
+      log('error', `点赞失败: ${e.message}`);
     }
-
-    isLiking = false;
+    await sleep(randomDelay() * 0.5 + 500);
   }
 
+  // ========== 自动滚动 ==========
   function startAutoScroll() {
     if (scrollTimer) return;
     scrollCount = 0;
@@ -374,9 +491,29 @@
     }
   }
 
+  // ========== 健康检测 ==========
+  function startHealthCheck() {
+    if (healthTimer || !config.healthCheckEnabled) return;
+    healthTimer = setInterval(() => {
+      const allMissing = CORE_SELECTORS.every((sel) => !document.querySelector(sel));
+      if (allMissing) {
+        healthFailCount++;
+        if (healthFailCount >= 3) {
+          chrome.runtime.sendMessage({ type: 'HEALTH_STATUS', ok: false }).catch(() => {});
+          log('error', '核心选择器连续 3 次检测失败');
+        }
+      } else {
+        if (healthFailCount > 0) {
+          chrome.runtime.sendMessage({ type: 'HEALTH_STATUS', ok: true }).catch(() => {});
+        }
+        healthFailCount = 0;
+      }
+    }, 30000);
+  }
+
+  // ========== 初始化 ==========
   async function init() {
     await loadConfig();
-    await loadCollected();
     await loadDailyLikes();
 
     document.querySelectorAll('article').forEach((article) => scanNode(article));
@@ -390,8 +527,9 @@
     observer.observe(document.body, { childList: true, subtree: true });
 
     if (config.autoScroll) startAutoScroll();
+    startHealthCheck();
 
-    console.log('[XCollector] 已启动 Pro v2');
+    console.log('[XCollector] 已启动 v3.0');
     log('info', '内容脚本已启动');
   }
 
