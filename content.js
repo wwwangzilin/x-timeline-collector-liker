@@ -1,5 +1,5 @@
-// X Timeline Collector & Auto Liker
-// 自动收集时间线帖子链接 + 自动点赞
+// X Timeline Collector & Auto Liker v1.1
+// 自动收集时间线帖子链接 + 自动点赞（可跳过广告）
 
 (function () {
   'use strict';
@@ -9,6 +9,7 @@
   const DEFAULT_CONFIG = {
     autoCollect: true,      // 自动收集链接
     autoLike: false,        // 自动点赞（默认关闭，降低风险）
+    skipAds: true,          // 跳过广告/推广推文（默认开启）
     likeMinDelay: 1500,     // 点赞最小延迟 ms
     likeMaxDelay: 4000,     // 点赞最大延迟 ms
   };
@@ -27,10 +28,6 @@
         resolve(config);
       });
     });
-  }
-
-  function saveConfig() {
-    chrome.storage.sync.set({ config });
   }
 
   // 监听 popup 的配置变更
@@ -55,8 +52,26 @@
 
   function persistCollected() {
     chrome.storage.local.set({ [STORAGE_KEY]: [...collected] });
-    // 通知 popup 更新计数
     chrome.runtime.sendMessage({ type: 'COLLECTED_UPDATED', count: collected.size }).catch(() => {});
+  }
+
+  // ========== 广告检测 ==========
+  function isPromotedArticle(article) {
+    if (!config.skipAds) return false;
+
+    try {
+      const text = article.textContent || '';
+      if (/\b(Promoted|Sponsored|Ad|推广|广告|プロモーション)\b/i.test(text)) {
+        return true;
+      }
+      // placementTracking 是 X 广告位常见 testid
+      if (article.querySelector('[data-testid="placementTracking"]')) {
+        return true;
+      }
+    } catch (e) {
+      // 忽略检测异常，宁可放过也不阻断正常收集
+    }
+    return false;
   }
 
   // ========== 链接提取 ==========
@@ -71,10 +86,15 @@
 
     const links = [];
     for (const article of articles) {
+      // 跳过广告帖
+      if (isPromotedArticle(article)) {
+        console.log('[XCollector] 已跳过广告帖');
+        continue;
+      }
+
       const statusLinks = article.querySelectorAll('a[href*="/status/"]');
       for (const a of statusLinks) {
         const href = a.href || '';
-        // 匹配 /username/status/数字 格式，去掉尾部参数
         const match = href.match(/^https?:\/\/(x\.com|twitter\.com)\/[^/]+\/status\/(\d+)/);
         if (match) {
           const cleanUrl = `https://x.com/${href.split('/status/')[0].split('/').pop()}/status/${match[2]}`;
@@ -136,16 +156,14 @@
         console.warn('[XCollector] 点赞失败:', e);
       }
 
-      // 每条之间加小间隔，降低触发风控概率
       await sleep(randomDelay() * 0.5 + 500);
     }
 
     isLiking = false;
   }
 
-  function enqueueForLike(article, url) {
+  function enqueueForLike(article) {
     if (!config.autoLike) return;
-    // 每个链接只处理一次点赞
     if (article.dataset.xcollectorLiked === '1') return;
     article.dataset.xcollectorLiked = '1';
     likeQueue.push(article);
@@ -161,14 +179,16 @@
     const newLinks = extractTweetLinks(node);
 
     if (config.autoLike && newLinks.length > 0) {
-      // 重新找到对应的 article 元素
       node.querySelectorAll('article').forEach((article) => {
+        // 广告帖不点赞
+        if (isPromotedArticle(article)) return;
+
         const link = article.querySelector('a[href*="/status/"]');
         if (link) {
           const href = link.href || '';
           const match = href.match(/status\/(\d+)/);
           if (match && newLinks.some((l) => l.includes(match[1]))) {
-            enqueueForLike(article, match[1]);
+            enqueueForLike(article);
           }
         }
       });
@@ -180,12 +200,10 @@
     await loadConfig();
     await loadCollected();
 
-    // 扫描已存在的帖子
     document.querySelectorAll('article').forEach((article) => {
       scanNode(article);
     });
 
-    // 监听时间线变化
     observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
@@ -199,7 +217,7 @@
       subtree: true,
     });
 
-    console.log('[XCollector] 已启动。自动收集:', config.autoCollect, '自动点赞:', config.autoLike);
+    console.log('[XCollector] 已启动。自动收集:', config.autoCollect, '自动点赞:', config.autoLike, '跳过广告:', config.skipAds);
   }
 
   init();

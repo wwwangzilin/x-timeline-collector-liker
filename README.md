@@ -1,10 +1,12 @@
-# X Timeline Collector & Auto Liker
+# X Timeline Collector & Auto Liker v1.1
 
-自动收集 X（Twitter）时间线帖子链接，并可选自动点赞的浏览器扩展。
+自动收集 X（Twitter）时间线帖子链接，可跳过广告，并可选自动点赞的浏览器扩展。
 
 ## 功能
 
 - 自动收集时间线所有帖子链接（去重）
+- 默认跳过广告/推广推文（Promoted/推广/Ad/Sponsored）
+- popup 可开关「跳过广告」
 - 一键复制全部链接到剪贴板
 - 导出为 txt 文件
 - 可选自动点赞（默认关闭），带随机延迟降低风控
@@ -20,22 +22,17 @@
 
 1. 登录 x.com 并停留在时间线页面
 2. 扩展会自动扫描已有帖子和新加载的帖子
-3. 点击扩展图标打开 popup，可切换自动收集/自动点赞
+3. 点击扩展图标打开 popup，可切换自动收集/跳过广告/自动点赞
 4. 点击「复制全部链接」或「导出为 txt」拿到链接
+
+## 广告过滤说明
+
+- 检测 article 内文本是否包含 Promoted / Sponsored / Ad / 推广 / 广告 等标记
+- 同时检测 X 常见广告位 testid `placementTracking`
+- 若 X 改版导致广告标记变化，可能需要调整 content.js 中的 `isPromotedArticle` 函数
 
 ## 风险提醒
 
 - 自动点赞可能触发 X 平台风控，导致账号被限制或封禁
 - 建议保持低频率使用，不要长时间开启自动点赞
 - 默认关闭自动点赞，开启即表示自行承担风险
-
-## 选择器说明
-
-X 前端为 React SPA，核心选择器：
-
-- 帖子容器：`article`
-- 帖子链接：`a[href*="/status/"]`
-- 点赞按钮：`[data-testid="like"]`
-- 已点赞按钮：`[data-testid="unlike"]`（或 aria-pressed="true"）
-
-如果 X 更新前端结构导致失效，需同步调整以上选择器。

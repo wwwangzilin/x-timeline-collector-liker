@@ -1,15 +1,16 @@
 // popup.js
 const STORAGE_KEY = 'collectedLinks';
-const CONFIG_KEY = 'config';
 const DEFAULT_CONFIG = {
   autoCollect: true,
   autoLike: false,
+  skipAds: true,
   likeMinDelay: 1500,
   likeMaxDelay: 4000,
 };
 
 const autoCollectCheckbox = document.getElementById('autoCollect');
 const autoLikeCheckbox = document.getElementById('autoLike');
+const skipAdsCheckbox = document.getElementById('skipAds');
 const countText = document.getElementById('countText');
 const copyBtn = document.getElementById('copyBtn');
 const exportBtn = document.getElementById('exportBtn');
@@ -29,17 +30,20 @@ function loadConfig() {
     config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
     autoCollectCheckbox.checked = config.autoCollect;
     autoLikeCheckbox.checked = config.autoLike;
+    skipAdsCheckbox.checked = config.skipAds;
   });
 }
 
 function saveConfig() {
   config.autoCollect = autoCollectCheckbox.checked;
   config.autoLike = autoLikeCheckbox.checked;
+  config.skipAds = skipAdsCheckbox.checked;
   chrome.storage.sync.set({ config });
 }
 
 autoCollectCheckbox.addEventListener('change', saveConfig);
 autoLikeCheckbox.addEventListener('change', saveConfig);
+skipAdsCheckbox.addEventListener('change', saveConfig);
 
 copyBtn.addEventListener('click', async () => {
   chrome.storage.local.get({ [STORAGE_KEY]: [] }, async (data) => {
@@ -80,7 +84,6 @@ clearBtn.addEventListener('click', () => {
 loadConfig();
 updateCount();
 
-// 实时监听计数更新
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes[STORAGE_KEY]) {
     updateCount();
