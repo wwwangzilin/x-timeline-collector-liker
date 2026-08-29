@@ -1,5 +1,5 @@
 // db.js - IndexedDB 封装（纯数据库模块）
-// v3.1.0：仅负责 IndexedDB 操作，不包含任何业务逻辑
+// v3.2.0：在 v3.1 基础上增加按时间删除旧数据、按 ID 批量删除、全量获取
 
 const DB_NAME = 'xcollector';
 const DB_VERSION = 1;
@@ -180,6 +180,29 @@ export async function dbClearAll() {
     const req = store.clear();
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function dbDeleteByIds(ids) {
+  await openDB();
+  return new Promise((resolve) => {
+    const store = getStore(STORE_TWEETS, 'readwrite');
+    let pending = ids.length;
+    if (pending === 0) {
+      resolve();
+      return;
+    }
+    for (const id of ids) {
+      const delReq = store.delete(id);
+      delReq.onsuccess = () => {
+        pending--;
+        if (pending === 0) resolve();
+      };
+      delReq.onerror = () => {
+        pending--;
+        if (pending === 0) resolve();
+      };
+    }
   });
 }
 

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "X Timeline Collector & Auto Liker Pro",
-  "version": "3.1.0",
-  "description": "自动收集 X 时间线帖子链接，支持过滤、自动滚动、条件点赞、正则过滤、自动打标签、IndexedDB 存储、Profile 切换、健康检测",
-  "permissions": ["storage", "alarms", "downloads", "contextMenus"],
+  "version": "3.2.0",
+  "description": "自动收集 X 时间线帖子链接，支持过滤、自动滚动、条件点赞、正则过滤、自动打标签、IndexedDB 存储、Profile 切换、健康检测、自动清理、备份恢复、分时段运行、每小时限速、定向采集、媒体模式、通知提醒、统计面板、快捷键、HTML 报告导出",
+  "permissions": ["storage", "alarms", "downloads", "contextMenus", "notifications", "commands"],
   "host_permissions": [
     "https://x.com/*",
     "https://twitter.com/*",
@@ -24,5 +24,25 @@
   "action": {
     "default_popup": "popup.html",
     "default_title": "X 收集器 Pro"
+  },
+  "commands": {
+    "open-popup": {
+      "suggested_key": {
+        "default": "Alt+Shift+X"
+      },
+      "description": "打开 X 收集器 popup"
+    },
+    "copy-latest-link": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "复制最近一条帖子链接"
+    },
+    "trigger-collect": {
+      "suggested_key": {
+        "default": "Alt+Shift+A"
+      },
+      "description": "立即触发一次采集"
+    }
   }
 }

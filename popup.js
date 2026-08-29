@@ -1,4 +1,4 @@
-// popup.js - v3.1
+// popup.js - v3.2
 const DEFAULT_CONFIG = {
   autoCollect: true,
   autoLike: false,
@@ -31,12 +31,24 @@ const DEFAULT_CONFIG = {
   healthCheckEnabled: true,
   currentProfile: 'default',
   profiles: {},
+  cleanEnabled: false,
+  cleanDays: 30,
+  activeHoursEnabled: false,
+  activeHoursStart: '09:00',
+  activeHoursEnd: '23:00',
+  likeHourlyLimit: 0,
+  collectMode: 'timeline',
+  mediaOnly: false,
+  notifyEnabled: false,
+  notifyWhitelistHit: true,
+  notifyKeywordHit: false,
 };
 
-const booleanFields = ['autoCollect', 'autoLike', 'skipAds', 'autoScroll', 'webhookEnabled', 'autoExportEnabled', 'exportUnseenOnly', 'regexEnabled'];
+const booleanFields = ['autoCollect', 'autoLike', 'skipAds', 'autoScroll', 'webhookEnabled', 'autoExportEnabled', 'exportUnseenOnly', 'regexEnabled', 'activeHoursEnabled', 'notifyEnabled', 'notifyWhitelistHit', 'notifyKeywordHit', 'cleanEnabled', 'mediaOnly'];
 const textFields = ['authorWhitelist', 'authorBlacklist', 'keywordInclude', 'keywordExclude', 'webhookUrl', 'regexInclude', 'regexExclude', 'tagRules'];
-const numberFields = ['scrollInterval', 'maxScrolls', 'likeDailyLimit', 'minLikes', 'minRetweets', 'minReplies', 'timeWindowHours', 'sampleEvery'];
-const selectFields = ['likeCondition', 'autoExportFormat'];
+const numberFields = ['scrollInterval', 'maxScrolls', 'likeDailyLimit', 'likeHourlyLimit', 'minLikes', 'minRetweets', 'minReplies', 'timeWindowHours', 'sampleEvery', 'cleanDays'];
+const selectFields = ['likeCondition', 'autoExportFormat', 'collectMode'];
+const timeFields = ['autoExportHour', 'activeHoursStart', 'activeHoursEnd'];
 
 let config = { ...DEFAULT_CONFIG };
 let currentDisplayedTweets = [];
@@ -59,7 +71,34 @@ async function updateCount() {
   const resp = await sendMessage({ type: 'GET_COUNT' });
   if (resp.ok) {
     getEl('countText').textContent = `已收集：${resp.count} 条（未导出 ${resp.unseen} 条，今日 ${resp.todayCount} 条）`;
+    await loadStats();
   }
+}
+
+async function loadStats() {
+  const resp = await sendMessage({ type: 'GET_TWEETS', limit: 100000, offset: 0 });
+  if (!resp.ok) {
+    getEl('statsBox').textContent = '统计加载失败';
+    return;
+  }
+  const all = resp.tweets || [];
+  const now = Date.now();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const weekStart = now - 7 * 24 * 3600 * 1000;
+  const todayCount = all.filter((t) => (t.collectedAt || t.timestamp) >= todayStart.getTime()).length;
+  const weekCount = all.filter((t) => (t.collectedAt || t.timestamp) >= weekStart).length;
+  const authorCount = {};
+  const tagCount = {};
+  for (const t of all) {
+    authorCount[t.author] = (authorCount[t.author] || 0) + 1;
+    for (const tag of (t.tags || [])) {
+      tagCount[tag] = (tagCount[tag] || 0) + 1;
+    }
+  }
+  const topAuthors = Object.entries(authorCount).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([a, c]) => `@${a}(${c})`).join(' ');
+  const topTags = Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, c]) => `${t}(${c})`).join(' ');
+  getEl('statsBox').innerHTML = `今日采集: ${todayCount} · 本周采集: ${weekCount}<br>Top作者: ${topAuthors || '无'}<br>Top标签: ${topTags || '无'}`;
 }
 
 async function renderPreview(tweets) {
@@ -109,7 +148,7 @@ async function loadConfig() {
   for (const field of textFields) getEl(field).value = config[field] || '';
   for (const field of numberFields) getEl(field).value = config[field] ?? '';
   for (const field of selectFields) getEl(field).value = config[field];
-  getEl('autoExportHour').value = config.autoExportHour || '09:00';
+  for (const field of timeFields) getEl(field).value = config[field] || '';
 
   updateProfileSelect();
 }
@@ -123,7 +162,7 @@ async function saveConfig() {
     patch[field] = v === '' ? 0 : Number(v);
   }
   for (const field of selectFields) patch[field] = getEl(field).value;
-  patch.autoExportHour = getEl('autoExportHour').value;
+  for (const field of timeFields) patch[field] = getEl(field).value;
   await sendMessage({ type: 'SAVE_CONFIG', patch });
   config = { ...config, ...patch };
 }
@@ -132,7 +171,7 @@ function attachInputListeners() {
   for (const field of booleanFields) getEl(field).addEventListener('change', saveConfig);
   for (const field of [...textFields, ...selectFields]) getEl(field).addEventListener('change', saveConfig);
   for (const field of numberFields) getEl(field).addEventListener('change', saveConfig);
-  getEl('autoExportHour').addEventListener('change', saveConfig);
+  for (const field of timeFields) getEl(field).addEventListener('change', saveConfig);
 }
 
 function updateProfileSelect() {
@@ -164,7 +203,6 @@ getEl('saveProfileBtn').addEventListener('click', async () => {
     alert('default 是保留名称，请换一个喵');
     return;
   }
-
   const profileConfig = {};
   for (const field of booleanFields) profileConfig[field] = getEl(field).checked;
   for (const field of textFields) profileConfig[field] = getEl(field).value.trim();
@@ -173,8 +211,7 @@ getEl('saveProfileBtn').addEventListener('click', async () => {
     profileConfig[field] = v === '' ? 0 : Number(v);
   }
   for (const field of selectFields) profileConfig[field] = getEl(field).value;
-  profileConfig.autoExportHour = getEl('autoExportHour').value;
-
+  for (const field of timeFields) profileConfig[field] = getEl(field).value;
   await sendMessage({ type: 'SAVE_PROFILE', profileName: trimmedName, profileConfig });
   await sendMessage({ type: 'SWITCH_PROFILE', profileName: trimmedName });
   await loadConfig();
@@ -232,12 +269,22 @@ function toMarkdown(items) {
   return lines.join('\n');
 }
 
+function toHTML(items) {
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const cards = items.map((item) => `
+    <div class="tweet">
+      <div class="header"><span class="author">@${esc(item.author || 'unknown')}</span><span class="time">${esc(new Date(item.timestamp).toLocaleString())}</span></div>
+      <div class="text">${esc(item.text || '').replace(/\n/g, '<br>')}</div>
+      ${(item.images || []).map((img) => `<img class="img" src="${esc(img)}" alt="image" loading="lazy">`).join('')}
+      <div class="meta">❤️${item.likes || 0} 🔁${item.retweets || 0} 💬${item.replies || 0}${(item.tags || []).length > 0 ? ' · ' + item.tags.map(esc).join(', ') : ''}</div>
+      <a class="link" href="${esc(item.url)}" target="_blank">查看原帖</a>
+    </div>`).join('\n');
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>X 时间线采集报告</title><style>body{font-family:-apple-system,sans-serif;background:#f5f7fa;padding:24px}.tweet{background:#fff;border:1px solid #e5e8ee;border-radius:12px;padding:16px;margin-bottom:16px}.header{display:flex;justify-content:space-between;font-size:14px;margin-bottom:8px}.author{font-weight:700;color:#1d9bf0}.time{color:#999;font-size:12px}.text{margin-bottom:8px;line-height:1.5}.img{max-width:300px;border-radius:8px;margin-right:8px}.meta{color:#666;font-size:13px;margin-bottom:8px}.link{color:#1d9bf0;text-decoration:none;font-size:13px}</style></head><body><h1>X 时间线采集报告</h1><p>生成时间：${esc(new Date().toLocaleString())} · 共 ${items.length} 条</p>${cards}</body></html>`;
+}
+
 getEl('copyBtn').addEventListener('click', async () => {
   const items = await getItemsToExport();
-  if (items.length === 0) {
-    getEl('countText').textContent = '喵，没有未导出的链接';
-    return;
-  }
+  if (items.length === 0) { getEl('countText').textContent = '喵，没有未导出的链接'; return; }
   try {
     await navigator.clipboard.writeText(items.map((i) => i.url).join('\n'));
     getEl('countText').textContent = `已复制 ${items.length} 条链接`;
@@ -252,16 +299,14 @@ getEl('exportTxtBtn').addEventListener('click', async () => {
   const items = await getItemsToExport();
   if (items.length === 0) { getEl('countText').textContent = '喵，没有未导出的数据'; return; }
   download(items.map((i) => i.url).join('\n'), `x-links-${Date.now()}.txt`, 'text/plain;charset=utf-8');
-  await markExported(items);
-  await updateCount();
+  await markExported(items); await updateCount();
 });
 
 getEl('exportJsonBtn').addEventListener('click', async () => {
   const items = await getItemsToExport();
   if (items.length === 0) { getEl('countText').textContent = '喵，没有未导出的数据'; return; }
   download(JSON.stringify(items, null, 2), `x-data-${Date.now()}.json`, 'application/json');
-  await markExported(items);
-  await updateCount();
+  await markExported(items); await updateCount();
 });
 
 getEl('exportCsvBtn').addEventListener('click', async () => {
@@ -274,16 +319,21 @@ getEl('exportCsvBtn').addEventListener('click', async () => {
   };
   const rows = items.map((i) => [i.url, i.author, i.text, i.timestamp, i.likes, i.retweets, i.replies, i.collectedAt, (i.tags || []).join('|'), (i.hashtags || []).join('|'), (i.mentions || []).join('|'), (i.images || []).join('|'), i.video, (i.externalLinks || []).join('|'), i.quotedTweetId, i.isRetweet].map(escape).join(','));
   download([header.join(','), ...rows].join('\n'), `x-data-${Date.now()}.csv`, 'text/csv;charset=utf-8');
-  await markExported(items);
-  await updateCount();
+  await markExported(items); await updateCount();
 });
 
 getEl('exportMarkdownBtn').addEventListener('click', async () => {
   const items = await getItemsToExport();
   if (items.length === 0) { getEl('countText').textContent = '喵，没有未导出的数据'; return; }
   download(toMarkdown(items), `x-data-${Date.now()}.md`, 'text/markdown;charset=utf-8');
-  await markExported(items);
-  await updateCount();
+  await markExported(items); await updateCount();
+});
+
+getEl('exportHtmlBtn').addEventListener('click', async () => {
+  const items = await getItemsToExport();
+  if (items.length === 0) { getEl('countText').textContent = '喵，没有未导出的数据'; return; }
+  download(toHTML(items), `x-report-${Date.now()}.html`, 'text/html;charset=utf-8');
+  await markExported(items); await updateCount();
 });
 
 getEl('markExportedBtn').addEventListener('click', async () => {
@@ -294,8 +344,44 @@ getEl('markExportedBtn').addEventListener('click', async () => {
 getEl('clearBtn').addEventListener('click', async () => {
   if (!confirm('确定清空所有已收集数据吗？')) return;
   await sendMessage({ type: 'CLEAR_ALL' });
+  await updateCount(); await loadRecentTweets();
+});
+
+getEl('backupBtn').addEventListener('click', async () => {
+  const resp = await sendMessage({ type: 'BACKUP_DATA' });
+  if (resp.ok) {
+    download(JSON.stringify(resp.backup, null, 2), `x-backup-${Date.now()}.json`, 'application/json');
+    getEl('countText').textContent = `已备份 ${resp.backup.count} 条数据`;
+  }
+});
+
+getEl('restoreBtn').addEventListener('click', () => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json';
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    const text = await file.text();
+    try {
+      const backup = JSON.parse(text);
+      const resp = await sendMessage({ type: 'RESTORE_DATA', backup });
+      if (resp.ok) {
+        getEl('countText').textContent = '恢复成功';
+        await updateCount();
+      } else {
+        alert('恢复失败: ' + resp.reason);
+      }
+    } catch (e) {
+      alert('备份文件格式不正确喵');
+    }
+  });
+  input.click();
+});
+
+getEl('cleanupNowBtn').addEventListener('click', async () => {
+  await sendMessage({ type: 'CLEANUP_NOW' });
   await updateCount();
-  await loadRecentTweets();
 });
 
 getEl('exportNowBtn').addEventListener('click', async () => {
@@ -305,10 +391,7 @@ getEl('exportNowBtn').addEventListener('click', async () => {
 
 getEl('searchBox').addEventListener('input', async () => {
   const q = getEl('searchBox').value.trim();
-  if (q === '') {
-    await loadRecentTweets();
-    return;
-  }
+  if (q === '') { await loadRecentTweets(); return; }
   const resp = await sendMessage({ type: 'SEARCH_TWEETS', query: q, limit: 50 });
   if (resp.ok) {
     currentDisplayedTweets = resp.tweets || [];
@@ -320,24 +403,16 @@ function loadLogs() {
   chrome.storage.local.get({ operationLogs: [] }, (data) => {
     const logs = data.operationLogs || [];
     const box = getEl('logBox');
-    if (logs.length === 0) {
-      box.textContent = '暂无日志';
-      return;
-    }
-    box.textContent = logs.slice(0, 50)
-      .map((l) => `[${new Date(l.time).toLocaleTimeString()}] [${l.type}] ${l.message}`)
-      .join('\n');
+    if (logs.length === 0) { box.textContent = '暂无日志'; return; }
+    box.textContent = logs.slice(0, 50).map((l) => `[${new Date(l.time).toLocaleTimeString()}] [${l.type}] ${l.message}`).join('\n');
   });
 }
 
 async function loadHealth() {
   const resp = await sendMessage({ type: 'GET_HEALTH' });
   const dot = getEl('healthDot');
-  if (resp.ok && resp.healthOk) {
-    dot.classList.remove('fail');
-  } else {
-    dot.classList.add('fail');
-  }
+  if (resp.ok && resp.healthOk) dot.classList.remove('fail');
+  else dot.classList.add('fail');
 }
 
 function setupCollapsible(headerId, bodyId) {

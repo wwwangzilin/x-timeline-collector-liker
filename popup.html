@@ -18,10 +18,7 @@
       font-size: 13px;
     }
     h1 { font-size: 16px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
-    .health-dot {
-      width: 10px; height: 10px; border-radius: 50%; display: inline-block;
-      background: #4caf50;
-    }
+    .health-dot { width: 10px; height: 10px; border-radius: 50%; background: #4caf50; }
     .health-dot.fail { background: #ff4d4f; }
     h2 {
       font-size: 12px;
@@ -33,14 +30,8 @@
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
-    .row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 6px 0;
-      gap: 8px;
-    }
-    .row label { font-weight: 500; flex-shrink: 0; max-width: 180px; }
+    .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; gap: 8px; }
+    .row label { font-weight: 500; flex-shrink: 0; max-width: 190px; }
     .row input[type="text"],
     .row input[type="number"],
     .row input[type="time"],
@@ -55,17 +46,16 @@
       background: #fff;
     }
     .row textarea { resize: vertical; min-height: 40px; }
-    .row input[type="checkbox"] {
-      width: 40px;
-      height: 22px;
-      accent-color: #1d9bf0;
-      flex-shrink: 0;
-    }
-    .count {
+    .row input[type="checkbox"] { width: 40px; height: 22px; accent-color: #1d9bf0; flex-shrink: 0; }
+    .count { font-size: 12px; color: #666; margin: 8px 0; text-align: center; }
+    .stats-box {
+      background: #fff;
+      border: 1px solid #d0d7e2;
+      border-radius: 6px;
+      padding: 8px;
+      margin-bottom: 6px;
       font-size: 12px;
-      color: #666;
-      margin: 8px 0;
-      text-align: center;
+      line-height: 1.6;
     }
     button {
       width: 100%;
@@ -87,12 +77,7 @@
     button.danger:hover { background: #e84345; }
     .btn-row { display: flex; gap: 6px; }
     .btn-row button { flex: 1; }
-    .hint {
-      font-size: 11px;
-      color: #999;
-      margin-top: 8px;
-      line-height: 1.5;
-    }
+    .hint { font-size: 11px; color: #999; margin-top: 8px; line-height: 1.5; }
     .log-box {
       background: #1e1e1e;
       color: #d4d4d4;
@@ -106,62 +91,31 @@
       white-space: pre-wrap;
       word-break: break-all;
     }
-    .preview-list {
-      max-height: 180px;
-      overflow-y: auto;
-      border: 1px solid #d0d7e2;
-      border-radius: 6px;
-      background: #fff;
-      margin-top: 6px;
-    }
-    .preview-item {
-      padding: 6px 8px;
-      border-bottom: 1px solid #eee;
-      cursor: pointer;
-    }
+    .preview-list { max-height: 180px; overflow-y: auto; border: 1px solid #d0d7e2; border-radius: 6px; background: #fff; margin-top: 6px; }
+    .preview-item { padding: 6px 8px; border-bottom: 1px solid #eee; cursor: pointer; }
     .preview-item:hover { background: #f0f6ff; }
     .preview-author { font-weight: 600; color: #1d9bf0; font-size: 12px; }
     .preview-text { font-size: 12px; color: #333; margin-top: 2px; }
     .preview-meta { font-size: 10px; color: #999; margin-top: 2px; }
     .preview-tags { margin-top: 2px; }
-    .preview-tag {
-      display: inline-block;
-      background: #e8f0fe;
-      color: #1d9bf0;
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 10px;
-      margin-right: 4px;
-    }
+    .preview-tag { display: inline-block; background: #e8f0fe; color: #1d9bf0; padding: 1px 6px; border-radius: 4px; font-size: 10px; margin-right: 4px; }
     .collapsible-header { cursor: pointer; user-select: none; }
     .collapsible-header::before { content: '▸ '; color: #1d9bf0; }
     .collapsible-header.open::before { content: '▾ '; }
     .collapsible-body { display: none; margin-top: 4px; }
     .collapsible-body.open { display: block; }
-    .search-box {
-      width: 100%;
-      padding: 8px;
-      border: 1px solid #d0d7e2;
-      border-radius: 6px;
-      font-size: 12px;
-      margin-bottom: 6px;
-    }
+    .search-box { width: 100%; padding: 8px; border: 1px solid #d0d7e2; border-radius: 6px; font-size: 12px; margin-bottom: 6px; }
   </style>
 </head>
 <body>
   <h1>🐱 X 收集器 Pro v3 <span class="health-dot" id="healthDot"></span></h1>
 
   <div class="count" id="countText">加载中...</div>
+  <div class="stats-box" id="statsBox">统计加载中...</div>
 
   <h2>Profile 配置</h2>
-  <div class="row">
-    <label for="profileSelect">当前配置</label>
-    <select id="profileSelect"><option value="default">默认配置</option></select>
-  </div>
-  <div class="btn-row">
-    <button id="saveProfileBtn" class="secondary">保存为配置</button>
-    <button id="deleteProfileBtn" class="danger">删除配置</button>
-  </div>
+  <div class="row"><label for="profileSelect">当前配置</label><select id="profileSelect"><option value="default">默认配置</option></select></div>
+  <div class="btn-row"><button id="saveProfileBtn" class="secondary">保存为配置</button><button id="deleteProfileBtn" class="danger">删除配置</button></div>
 
   <h2>基本设置</h2>
   <div class="row"><label for="autoCollect">自动收集</label><input type="checkbox" id="autoCollect"></div>
@@ -170,6 +124,13 @@
   <div class="row"><label for="scrollInterval">滚动间隔(ms)</label><input type="number" id="scrollInterval" min="500" step="500"></div>
   <div class="row"><label for="maxScrolls">最大滚动次数(0=无限)</label><input type="number" id="maxScrolls" min="0"></div>
   <div class="row"><label for="sampleEvery">采样(每N条采1,0=全采)</label><input type="number" id="sampleEvery" min="0"></div>
+  <div class="row"><label for="collectMode">采集模式</label><select id="collectMode">
+    <option value="timeline">时间线</option>
+    <option value="profile">用户主页</option>
+    <option value="search">搜索页</option>
+    <option value="any">全部页面</option>
+  </select></div>
+  <div class="row"><label for="mediaOnly">只采带图/视频</label><input type="checkbox" id="mediaOnly"></div>
 
   <h2>点赞设置</h2>
   <div class="row"><label for="autoLike">自动点赞</label><input type="checkbox" id="autoLike"></div>
@@ -180,6 +141,7 @@
     <option value="threshold">达互动门槛</option>
   </select></div>
   <div class="row"><label for="likeDailyLimit">每日点赞上限(0=无限)</label><input type="number" id="likeDailyLimit" min="0"></div>
+  <div class="row"><label for="likeHourlyLimit">每小时点赞上限(0=无限)</label><input type="number" id="likeHourlyLimit" min="0"></div>
 
   <h2>过滤器</h2>
   <div class="row"><label for="authorWhitelist">作者白名单(逗号分隔)</label><input type="text" id="authorWhitelist" placeholder="user1,user2"></div>
@@ -197,22 +159,22 @@
   <div class="row"><label for="regexExclude">正则排除</label><input type="text" id="regexExclude" placeholder="广告|抽奖"></div>
   <div class="row"><label for="tagRules">标签规则</label><textarea id="tagRules" placeholder="AI:ai,gpt,llm;漫画:漫画,acg"></textarea></div>
 
+  <h2>运行时段与通知</h2>
+  <div class="row"><label for="activeHoursEnabled">分时段运行</label><input type="checkbox" id="activeHoursEnabled"></div>
+  <div class="row"><label for="activeHoursStart">开始时间</label><input type="time" id="activeHoursStart"></div>
+  <div class="row"><label for="activeHoursEnd">结束时间</label><input type="time" id="activeHoursEnd"></div>
+  <div class="row"><label for="notifyEnabled">通知提醒</label><input type="checkbox" id="notifyEnabled"></div>
+  <div class="row"><label for="notifyWhitelistHit">白名单命中提醒</label><input type="checkbox" id="notifyWhitelistHit"></div>
+  <div class="row"><label for="notifyKeywordHit">关键词命中提醒</label><input type="checkbox" id="notifyKeywordHit"></div>
+
   <h2>数据操作</h2>
   <input type="text" id="searchBox" class="search-box" placeholder="搜索已收集的帖子...">
-  <div class="btn-row">
-    <button id="copyBtn">复制链接</button>
-    <button id="exportTxtBtn" class="secondary">TXT</button>
-  </div>
-  <div class="btn-row">
-    <button id="exportJsonBtn" class="secondary">JSON</button>
-    <button id="exportCsvBtn" class="secondary">CSV</button>
-    <button id="exportMarkdownBtn" class="secondary">MD</button>
-  </div>
+  <div class="btn-row"><button id="copyBtn">复制链接</button><button id="exportTxtBtn" class="secondary">TXT</button></div>
+  <div class="btn-row"><button id="exportJsonBtn" class="secondary">JSON</button><button id="exportCsvBtn" class="secondary">CSV</button></div>
+  <div class="btn-row"><button id="exportMarkdownBtn" class="secondary">Markdown</button><button id="exportHtmlBtn" class="secondary">HTML</button></div>
   <div class="row"><label for="exportUnseenOnly">仅导出未导出</label><input type="checkbox" id="exportUnseenOnly"></div>
-  <div class="btn-row">
-    <button id="markExportedBtn" class="secondary">标记已导出</button>
-    <button id="clearBtn" class="danger">清空数据</button>
-  </div>
+  <div class="btn-row"><button id="markExportedBtn" class="secondary">标记已导出</button><button id="clearBtn" class="danger">清空数据</button></div>
+  <div class="btn-row"><button id="backupBtn" class="secondary">备份全部</button><button id="restoreBtn" class="secondary">恢复备份</button></div>
 
   <h2>高级</h2>
   <div class="row"><label for="webhookEnabled">Webhook推送</label><input type="checkbox" id="webhookEnabled"></div>
@@ -223,23 +185,21 @@
     <option value="json">JSON</option>
     <option value="csv">CSV</option>
     <option value="md">Markdown</option>
+    <option value="html">HTML</option>
     <option value="txt">TXT</option>
   </select></div>
+  <div class="row"><label for="cleanEnabled">自动清理旧数据</label><input type="checkbox" id="cleanEnabled"></div>
+  <div class="row"><label for="cleanDays">保留最近(天)</label><input type="number" id="cleanDays" min="1"></div>
+  <button id="cleanupNowBtn" class="secondary">立即清理旧数据</button>
   <button id="exportNowBtn" class="secondary">立即执行导出</button>
 
   <h2 class="collapsible-header" id="previewHeader">链接预览</h2>
-  <div class="collapsible-body" id="previewBody">
-    <div class="preview-list" id="previewList"></div>
-  </div>
+  <div class="collapsible-body" id="previewBody"><div class="preview-list" id="previewList"></div></div>
 
   <h2 class="collapsible-header" id="logHeader">操作日志</h2>
-  <div class="collapsible-body" id="logBody">
-    <div class="log-box" id="logBox">暂无日志</div>
-  </div>
+  <div class="collapsible-body" id="logBody"><div class="log-box" id="logBox">暂无日志</div></div>
 
-  <div class="hint">
-    自动点赞有触发平台风控的风险，请保持低频率使用。Webhook 权限较宽，如不需要可在 manifest.json 中移除 http(s)://*/* 喵。
-  </div>
+  <div class="hint">自动点赞有触发平台风控的风险，请保持低频率使用。Webhook 权限较宽，如不需要可在 manifest.json 中移除 http(s)://*/* 喵。</div>
 
   <script src="popup.js"></script>
 </body>

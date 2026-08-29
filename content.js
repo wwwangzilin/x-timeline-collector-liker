@@ -1,5 +1,5 @@
-// content.js - X Timeline Collector & Auto Liker Pro v3.1
-// 负责：采集、过滤、正则、打标签、采样、自动滚动、条件点赞、健康检测、完整元数据
+// content.js - X Timeline Collector & Auto Liker Pro v3.2
+// 负责：采集、过滤、正则、打标签、采样、自动滚动、条件点赞、健康检测、完整元数据、页面类型检测、定向采集、媒体过滤、活跃时段、每小时限速
 
 (function () {
   'use strict';
@@ -28,6 +28,12 @@
     sampleEvery: 0,
     tagRules: '',
     healthCheckEnabled: true,
+    activeHoursEnabled: false,
+    activeHoursStart: '09:00',
+    activeHoursEnd: '23:00',
+    likeHourlyLimit: 0,
+    collectMode: 'timeline',
+    mediaOnly: false,
   };
 
   let config = { ...DEFAULT_CONFIG };
@@ -39,6 +45,7 @@
   let sampleCounter = 0;
   let healthFailCount = 0;
   let healthTimer = null;
+  let hourlyLike = { hour: 0, count: 0 };
 
   const CORE_SELECTORS = ['article', '[data-testid="tweetText"]'];
 
@@ -111,6 +118,60 @@
     chrome.storage.local.set({ dailyLikeCount: { date: today, count: dailyLikes } });
   }
 
+  // ========== 活跃时段 ==========
+  function isInActiveHours() {
+    if (!config.activeHoursEnabled) return true;
+    const now = new Date();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const parse = (t) => {
+      const [h, m] = (t || '00:00').split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+    const start = parse(config.activeHoursStart);
+    const end = parse(config.activeHoursEnd);
+    if (start <= end) return nowMinutes >= start && nowMinutes <= end;
+    return nowMinutes >= start || nowMinutes <= end;
+  }
+
+  // ========== 每小时点赞限速 ==========
+  function checkHourlyLimit() {
+    if (config.likeHourlyLimit <= 0) return true;
+    const hour = new Date().getHours();
+    if (hourlyLike.hour !== hour) {
+      hourlyLike = { hour, count: 0 };
+    }
+    return hourlyLike.count < config.likeHourlyLimit;
+  }
+
+  function incrementHourlyLike() {
+    if (config.likeHourlyLimit <= 0) return;
+    const hour = new Date().getHours();
+    if (hourlyLike.hour !== hour) {
+      hourlyLike = { hour, count: 0 };
+    }
+    hourlyLike.count++;
+  }
+
+  // ========== 页面类型检测 ==========
+  function detectPageType() {
+    const path = location.pathname;
+    if (path === '/search' || path.startsWith('/search')) return 'search';
+    const parts = path.split('/').filter(Boolean);
+    if (parts.length === 1 && parts[0] !== 'home' && parts[0] !== 'notifications' && parts[0] !== 'messages') {
+      return 'profile';
+    }
+    return 'timeline';
+  }
+
+  function shouldCollectOnCurrentPage() {
+    const pageType = detectPageType();
+    if (config.collectMode === 'timeline') return pageType === 'timeline';
+    if (config.collectMode === 'profile') return pageType === 'profile';
+    if (config.collectMode === 'search') return pageType === 'search';
+    return true; // any
+  }
+
+  // ========== 元数据提取 ==========
   function extractAuthor(article) {
     try {
       const links = article.querySelectorAll('a[href^="/"]');
@@ -278,9 +339,7 @@
       if (colonIdx === -1) continue;
       const tag = part.slice(0, colonIdx).trim();
       const keywords = part.slice(colonIdx + 1).split(',').map((s) => s.trim()).filter(Boolean);
-      if (tag && keywords.length > 0) {
-        rules.push({ tag, keywords });
-      }
+      if (tag && keywords.length > 0) rules.push({ tag, keywords });
     }
     return rules;
   }
@@ -334,6 +393,8 @@
 
   function collectArticle(article) {
     if (!config.autoCollect) return null;
+    if (!isInActiveHours()) return null;
+    if (!shouldCollectOnCurrentPage()) return null;
     if (isPromotedArticle(article)) return null;
 
     const statusId = extractStatusId(article);
@@ -361,6 +422,11 @@
     const mentions = extractMentions(text);
     const isRetweet = extractIsRetweet(article);
     const tags = applyTagRules(text);
+
+    // 媒体模式：只采带图或带视频
+    if (config.mediaOnly && images.length === 0 && !video) {
+      return null;
+    }
 
     const item = {
       id: statusId,
@@ -403,7 +469,9 @@
 
   function shouldLike(article, item) {
     if (!config.autoLike) return false;
+    if (!isInActiveHours()) return false;
     if (config.likeDailyLimit > 0 && dailyLikes >= config.likeDailyLimit) return false;
+    if (!checkHourlyLimit()) return false;
 
     if (config.likeCondition === 'following') {
       const followBtn = article.querySelector('[data-testid="unfollow"]');
@@ -426,8 +494,13 @@
 
   async function processLike(article, item) {
     try {
+      if (!isInActiveHours()) return;
       if (config.likeDailyLimit > 0 && dailyLikes >= config.likeDailyLimit) {
         log('like_limit', '达到每日点赞上限');
+        return;
+      }
+      if (!checkHourlyLimit()) {
+        log('like_limit', '达到每小时点赞上限');
         return;
       }
       const btn = article.querySelector('[data-testid="like"]');
@@ -438,7 +511,8 @@
         if (!alreadyLiked) {
           btn.click();
           incrementDailyLikes();
-          log('like', `点赞 ${item.url}（今日第 ${dailyLikes} 个）`);
+          incrementHourlyLike();
+          log('like', `点赞 ${item.url}（今日第 ${dailyLikes} 个，本小时第 ${hourlyLike.count} 个）`);
           await sleep(randomDelay());
         }
       }
@@ -494,6 +568,15 @@
     }, 30000);
   }
 
+  // ========== 快捷键触发采集 ==========
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'TRIGGER_COLLECT') {
+      document.querySelectorAll('article').forEach((article) => scanNode(article));
+      sendResponse({ ok: true });
+    }
+    return false;
+  });
+
   async function init() {
     await loadConfig();
     await loadDailyLikes();
@@ -511,8 +594,8 @@
     if (config.autoScroll) startAutoScroll();
     startHealthCheck();
 
-    console.log('[XCollector] 已启动 v3.1');
-    log('info', '内容脚本已启动');
+    console.log('[XCollector] 已启动 v3.2');
+    log('info', `内容脚本已启动，页面类型: ${detectPageType()}`);
   }
 
   init();

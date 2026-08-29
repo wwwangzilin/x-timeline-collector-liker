@@ -1,5 +1,5 @@
 // background.js - Service Worker 主入口（业务逻辑层）
-// v3.1.0：负责 Webhook、定时导出、右键菜单、badge、消息路由、健康检测状态；数据操作调用 db.js
+// v3.2.0：在 v3.1 基础上增加自动清理、分时段判断、通知提醒、快捷键命令、备份恢复
 
 import {
   openDB,
@@ -13,6 +13,7 @@ import {
   dbMarkExported,
   dbMarkAllExported,
   dbClearAll,
+  dbDeleteByIds,
 } from './db.js';
 
 const DEFAULT_CONFIG = {
@@ -47,11 +48,24 @@ const DEFAULT_CONFIG = {
   healthCheckEnabled: true,
   currentProfile: 'default',
   profiles: {},
+  // v3.2 新增
+  cleanEnabled: false,
+  cleanDays: 30,
+  activeHoursEnabled: false,
+  activeHoursStart: '09:00',
+  activeHoursEnd: '23:00',
+  likeHourlyLimit: 0,
+  collectMode: 'timeline',
+  mediaOnly: false,
+  notifyEnabled: false,
+  notifyWhitelistHit: true,
+  notifyKeywordHit: false,
 };
 
 let todayCount = 0;
 let todayStr = '';
 let healthOk = true;
+let lastCleanDate = '';
 
 function addLog(type, message) {
   chrome.storage.local.get({ operationLogs: [] }, (data) => {
@@ -112,6 +126,69 @@ async function saveConfigPatch(patch) {
   const config = { ...DEFAULT_CONFIG, ...(data.config || {}), ...patch };
   await chrome.storage.sync.set({ config });
   return config;
+}
+
+// ==================== 活跃时段判断 ====================
+function isInActiveHours(config) {
+  if (!config.activeHoursEnabled) return true;
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const parse = (t) => {
+    const [h, m] = (t || '00:00').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const start = parse(config.activeHoursStart);
+  const end = parse(config.activeHoursEnd);
+  if (start <= end) {
+    return nowMinutes >= start && nowMinutes <= end;
+  }
+  // 跨天，如 23:00 - 01:00
+  return nowMinutes >= start || nowMinutes <= end;
+}
+
+// ==================== 自动清理旧数据 ====================
+async function doCleanup() {
+  const config = await getConfig();
+  if (!config.cleanEnabled) return;
+
+  const today = new Date().toDateString();
+  if (lastCleanDate === today) return;
+  lastCleanDate = today;
+
+  const all = await dbGetAllTweets(100000, 0);
+  const cutoff = Date.now() - (config.cleanDays || 30) * 24 * 3600 * 1000;
+  const staleIds = all.filter((t) => (t.collectedAt || t.timestamp) < cutoff).map((t) => t.id);
+  if (staleIds.length > 0) {
+    await dbDeleteByIds(staleIds);
+    addLog('clean', `自动清理完成，删除 ${staleIds.length} 条旧数据`);
+  }
+}
+
+// ==================== 通知提醒 ====================
+async function maybeNotify(item) {
+  const config = await getConfig();
+  if (!config.notifyEnabled) return;
+
+  let shouldNotify = false;
+  const wl = (config.authorWhitelist || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const kwInclude = (config.keywordInclude || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+  if (config.notifyWhitelistHit && wl.length > 0 && wl.includes((item.author || '').toLowerCase())) {
+    shouldNotify = true;
+  }
+  if (config.notifyKeywordHit && kwInclude.length > 0 && kwInclude.some((k) => (item.text || '').toLowerCase().includes(k))) {
+    shouldNotify = true;
+  }
+
+  if (!shouldNotify) return;
+
+  chrome.notifications.create(`tweet-${item.id}`, {
+    type: 'basic',
+    iconUrl: 'icon.png',
+    title: `@${item.author || 'unknown'} 发布了新帖`,
+    message: (item.text || '').slice(0, 120) || '点击查看帖子详情',
+    priority: 2,
+  });
 }
 
 // ==================== 右键菜单 ====================
@@ -188,6 +265,35 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+// ==================== 快捷键 ====================
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command === 'open-popup') {
+    chrome.action.openPopup();
+  } else if (command === 'copy-latest-link') {
+    const all = await dbGetAllTweets(1, 0);
+    if (all.length > 0) {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (tabs[0]) {
+          chrome.scripting.executeScript({
+            target: { tabId: tabs[0].id },
+            func: (url) => {
+              navigator.clipboard.writeText(url);
+            },
+            args: [all[0].url],
+          });
+          addLog('info', `已复制最近链接: ${all[0].url}`);
+        }
+      });
+    }
+  } else if (command === 'trigger-collect') {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0]) {
+        chrome.tabs.sendMessage(tabs[0].id, { type: 'TRIGGER_COLLECT' });
+      }
+    });
+  }
+});
+
 // ==================== 消息路由 ====================
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
@@ -202,6 +308,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const ok = await pushToWebhook(config.webhookUrl, { count: 1, items: [item] });
         if (ok) addLog('webhook', '推送新帖到 webhook');
       }
+      maybeNotify(item);
       sendResponse({ ok: true });
       return;
     }
@@ -260,6 +367,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (msg.type === 'CLEAR_ALL') {
       await dbClearAll();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'CLEANUP_NOW') {
+      await doCleanup();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'BACKUP_DATA') {
+      const all = await dbGetAllTweets(1000000, 0);
+      const backup = {
+        version: '3.2.0',
+        exportedAt: Date.now(),
+        count: all.length,
+        tweets: all,
+      };
+      sendResponse({ ok: true, backup });
+      return;
+    }
+
+    if (msg.type === 'RESTORE_DATA') {
+      const backup = msg.backup;
+      if (!backup || !Array.isArray(backup.tweets)) {
+        sendResponse({ ok: false, reason: 'invalid backup format' });
+        return;
+      }
+      await dbClearAll();
+      await dbAddTweets(backup.tweets);
+      addLog('restore', `已恢复 ${backup.tweets.length} 条数据`);
       sendResponse({ ok: true });
       return;
     }
@@ -344,7 +482,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-// ==================== 定时导出 ====================
+// ==================== 定时任务 ====================
 function setupAlarms() {
   chrome.storage.sync.get({ config: DEFAULT_CONFIG }, (data) => {
     const config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
@@ -362,11 +500,24 @@ function setupAlarms() {
         addLog('info', `定时导出已设置：每天 ${config.autoExportHour}`);
       }
     });
+
+    chrome.alarms.clear('cleanup', () => {
+      if (config.cleanEnabled) {
+        chrome.alarms.create('cleanup', {
+          periodInMinutes: 6 * 60,
+        });
+        addLog('info', '自动清理已设置：每 6 小时检查一次');
+      }
+    });
   });
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'autoExport') doExport();
+  if (alarm.name === 'autoExport') {
+    doExport();
+  } else if (alarm.name === 'cleanup') {
+    doCleanup();
+  }
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -397,6 +548,10 @@ async function doExport() {
     content = toMarkdown(items);
     mime = 'text/markdown;charset=utf-8';
     ext = 'md';
+  } else if (config.autoExportFormat === 'html') {
+    content = toHTML(items);
+    mime = 'text/html;charset=utf-8';
+    ext = 'html';
   } else {
     content = items.map((i) => i.url).join('\n');
   }
@@ -457,12 +612,52 @@ function toMarkdown(items) {
   return lines.join('\n');
 }
 
+function toHTML(items) {
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const cards = items.map((item) => `
+    <div class="tweet">
+      <div class="header">
+        <span class="author">@${esc(item.author || 'unknown')}</span>
+        <span class="time">${esc(new Date(item.timestamp).toLocaleString())}</span>
+      </div>
+      <div class="text">${esc(item.text || '').replace(/\n/g, '<br>')}</div>
+      ${(item.images || []).map((img) => `<img class="img" src="${esc(img)}" alt="image" loading="lazy">`).join('')}
+      <div class="meta">❤️${item.likes || 0} 🔁${item.retweets || 0} 💬${item.replies || 0}${(item.tags || []).length > 0 ? ' · ' + item.tags.map(esc).join(', ') : ''}</div>
+      <a class="link" href="${esc(item.url)}" target="_blank">查看原帖</a>
+    </div>`).join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>X 时间线采集报告</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f7fa; padding: 24px; }
+    h1 { color: #1a1a1a; }
+    .tweet { background: #fff; border: 1px solid #e5e8ee; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .header { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 8px; }
+    .author { font-weight: 700; color: #1d9bf0; }
+    .time { color: #999; font-size: 12px; }
+    .text { margin-bottom: 8px; line-height: 1.5; }
+    .img { max-width: 300px; border-radius: 8px; margin-right: 8px; }
+    .meta { color: #666; font-size: 13px; margin-bottom: 8px; }
+    .link { color: #1d9bf0; text-decoration: none; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>X 时间线采集报告</h1>
+  <p>生成时间：${esc(new Date().toLocaleString())} · 共 ${items.length} 条</p>
+  ${cards}
+</body>
+</html>`;
+}
+
 // ==================== 初始化 ====================
 chrome.runtime.onInstalled.addListener(() => {
   setupContextMenus();
   setupAlarms();
   updateBadge();
-  addLog('info', 'X 收集器 v3.1.0 已安装');
+  addLog('info', 'X 收集器 v3.2.0 已安装');
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -480,5 +675,6 @@ chrome.runtime.onStartup.addListener(() => {
   setupContextMenus();
   setupAlarms();
   updateBadge();
+  await doCleanup();
   addLog('info', '后台服务已启动');
 })();
