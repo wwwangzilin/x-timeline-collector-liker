@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "X Timeline Collector & Auto Liker",
+  "version": "1.0.1",
+  "description": "自动收集 X 时间线帖子链接并自动点赞",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": ["https://x.com/*", "https://twitter.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "X 收集器"
+  }
+}

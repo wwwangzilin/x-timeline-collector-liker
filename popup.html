@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>X 收集器</title>
+  <style>
+    body {
+      width: 320px;
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f7f9fc;
+      color: #1a1a1a;
+    }
+    h1 {
+      font-size: 16px;
+      margin: 0 0 12px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid #e5e8ee;
+    }
+    .row label {
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .count {
+      font-size: 12px;
+      color: #666;
+      margin: 8px 0;
+    }
+    button {
+      width: 100%;
+      padding: 10px;
+      margin: 6px 0;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #1d9bf0;
+      color: #fff;
+      transition: background 0.15s;
+    }
+    button:hover {
+      background: #1a8cd8;
+    }
+    button.secondary {
+      background: #e8ebf0;
+      color: #333;
+    }
+    button.secondary:hover {
+      background: #dcdfe6;
+    }
+    button.danger {
+      background: #ff4d4f;
+    }
+    button.danger:hover {
+      background: #e84345;
+    }
+    input[type="checkbox"] {
+      width: 40px;
+      height: 22px;
+      accent-color: #1d9bf0;
+    }
+    .hint {
+      font-size: 11px;
+      color: #999;
+      margin-top: 8px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <h1>🐱 X 时间线收集器</h1>
+
+  <div class="row">
+    <label for="autoCollect">自动收集链接</label>
+    <input type="checkbox" id="autoCollect" checked>
+  </div>
+
+  <div class="row">
+    <label for="autoLike">自动点赞</label>
+    <input type="checkbox" id="autoLike">
+  </div>
+
+  <div class="count" id="countText">已收集：0 条链接</div>
+
+  <button id="copyBtn">复制全部链接</button>
+  <button id="exportBtn" class="secondary">导出为 txt</button>
+  <button id="clearBtn" class="danger">清空已收集</button>
+
+  <div class="hint">
+    自动点赞有触发平台风控的风险，建议保持低频率使用。页面需停留在 x.com 时间线才会生效喵。
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
