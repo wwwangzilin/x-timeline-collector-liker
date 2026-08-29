@@ -1,0 +1,46 @@
+name: Release on Tag
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare dist
+        run: |
+          mkdir -p dist
+          cp manifest.json dist/
+          cp background.js dist/
+          cp db.js dist/
+          cp content.js dist/
+          cp popup.html dist/
+          cp popup.js dist/
+          cp README.md dist/
+
+      - name: Package zip
+        run: |
+          cd dist
+          zip -r ../x-timeline-collector-${{ github.ref_name }}.zip .
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "X Timeline Collector ${{ github.ref_name }}"
+          body: |
+            ## 变更说明
+            - 自动发布由 GitHub Actions 生成
+            - 安装方式：解压 zip 后在 Edge 加载解压缩扩展
+          files: |
+            x-timeline-collector-${{ github.ref_name }}.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
