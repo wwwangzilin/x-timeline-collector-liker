@@ -1,4 +1,4 @@
-// content.js - X Timeline Collector & Auto Liker Pro v3.0
+// content.js - X Timeline Collector & Auto Liker Pro v3.1
 // 负责：采集、过滤、正则、打标签、采样、自动滚动、条件点赞、健康检测、完整元数据
 
 (function () {
@@ -111,7 +111,6 @@
     chrome.storage.local.set({ dailyLikeCount: { date: today, count: dailyLikes } });
   }
 
-  // ========== 元数据提取 ==========
   function extractAuthor(article) {
     try {
       const links = article.querySelectorAll('a[href^="/"]');
@@ -182,7 +181,6 @@
           images.push(src.replace(/&format=[^&]+/, '') + '&format=jpg');
         }
       });
-      // 去重
       return [...new Set(images)];
     } catch (e) {
       return images;
@@ -224,9 +222,7 @@
         const m = href.match(/status\/(\d+)/);
         if (m) statusIds.push(m[1]);
       });
-      if (statusIds.length > 1) {
-        return statusIds[statusIds.length - 1];
-      }
+      if (statusIds.length > 1) return statusIds[statusIds.length - 1];
     } catch (e) {
       // ignore
     }
@@ -261,7 +257,6 @@
     }
   }
 
-  // ========== 广告检测 ==========
   function isPromotedArticle(article) {
     if (!config.skipAds) return false;
     try {
@@ -274,11 +269,9 @@
     return false;
   }
 
-  // ========== 过滤与标签 ==========
   function parseTagRules() {
     const rules = [];
     if (!config.tagRules) return rules;
-    // 格式: 标签:关键词1,关键词2;标签2:关键词3
     const parts = config.tagRules.split(';');
     for (const part of parts) {
       const colonIdx = part.indexOf(':');
@@ -318,7 +311,6 @@
     if (kwInclude.length > 0 && !kwInclude.some((k) => textLower.includes(k))) return false;
     if (kwExclude.length > 0 && kwExclude.some((k) => textLower.includes(k))) return false;
 
-    // 正则过滤
     if (config.regexEnabled) {
       if (config.regexInclude) {
         const re = safeRegex(config.regexInclude);
@@ -340,7 +332,6 @@
     return true;
   }
 
-  // ========== 采集 ==========
   function collectArticle(article) {
     if (!config.autoCollect) return null;
     if (isPromotedArticle(article)) return null;
@@ -348,12 +339,9 @@
     const statusId = extractStatusId(article);
     if (!statusId) return null;
 
-    // 采样模式
     if (config.sampleEvery > 0) {
       sampleCounter++;
-      if (sampleCounter % config.sampleEvery !== 0) {
-        return null;
-      }
+      if (sampleCounter % config.sampleEvery !== 0) return null;
     }
 
     const author = extractAuthor(article);
@@ -365,7 +353,6 @@
     const info = { author, text, timestamp, ...metrics };
     if (!passesFilters(info)) return null;
 
-    // 完整元数据
     const images = extractImages(article);
     const video = extractVideo(article);
     const externalLinks = extractExternalLinks(article);
@@ -396,7 +383,6 @@
       isRetweet,
     };
 
-    // 发送给 background 写入 IndexedDB
     chrome.runtime.sendMessage({ type: 'DB_ADD_TWEET', item }).catch(() => {});
 
     return item;
@@ -415,7 +401,6 @@
     }
   }
 
-  // ========== 条件点赞 ==========
   function shouldLike(article, item) {
     if (!config.autoLike) return false;
     if (config.likeDailyLimit > 0 && dailyLikes >= config.likeDailyLimit) return false;
@@ -463,7 +448,6 @@
     await sleep(randomDelay() * 0.5 + 500);
   }
 
-  // ========== 自动滚动 ==========
   function startAutoScroll() {
     if (scrollTimer) return;
     scrollCount = 0;
@@ -491,7 +475,6 @@
     }
   }
 
-  // ========== 健康检测 ==========
   function startHealthCheck() {
     if (healthTimer || !config.healthCheckEnabled) return;
     healthTimer = setInterval(() => {
@@ -511,7 +494,6 @@
     }, 30000);
   }
 
-  // ========== 初始化 ==========
   async function init() {
     await loadConfig();
     await loadDailyLikes();
@@ -529,7 +511,7 @@
     if (config.autoScroll) startAutoScroll();
     startHealthCheck();
 
-    console.log('[XCollector] 已启动 v3.0');
+    console.log('[XCollector] 已启动 v3.1');
     log('info', '内容脚本已启动');
   }
 

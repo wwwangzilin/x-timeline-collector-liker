@@ -1,4 +1,4 @@
-// popup.js - v3.0
+// popup.js - v3.1
 const DEFAULT_CONFIG = {
   autoCollect: true,
   autoLike: false,
@@ -43,7 +43,6 @@ let currentDisplayedTweets = [];
 
 function getEl(id) { return document.getElementById(id); }
 
-// ========== 通信封装 ==========
 function sendMessage(msg) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(msg, (resp) => {
@@ -56,7 +55,6 @@ function sendMessage(msg) {
   });
 }
 
-// ========== 计数更新 ==========
 async function updateCount() {
   const resp = await sendMessage({ type: 'GET_COUNT' });
   if (resp.ok) {
@@ -64,7 +62,6 @@ async function updateCount() {
   }
 }
 
-// ========== 预览渲染 ==========
 async function renderPreview(tweets) {
   const list = getEl('previewList');
   list.innerHTML = '';
@@ -102,7 +99,6 @@ function escapeHtml(s) {
   return div.innerHTML;
 }
 
-// ========== 配置加载与保存 ==========
 async function loadConfig() {
   const resp = await sendMessage({ type: 'GET_CONFIG' });
   if (resp.ok) {
@@ -139,7 +135,6 @@ function attachInputListeners() {
   getEl('autoExportHour').addEventListener('change', saveConfig);
 }
 
-// ========== Profile ==========
 function updateProfileSelect() {
   const select = getEl('profileSelect');
   select.innerHTML = '';
@@ -170,7 +165,6 @@ getEl('saveProfileBtn').addEventListener('click', async () => {
     return;
   }
 
-  // 收集当前表单为 profile 配置
   const profileConfig = {};
   for (const field of booleanFields) profileConfig[field] = getEl(field).checked;
   for (const field of textFields) profileConfig[field] = getEl(field).value.trim();
@@ -197,7 +191,6 @@ getEl('deleteProfileBtn').addEventListener('click', async () => {
   await loadConfig();
 });
 
-// ========== 导出 ==========
 async function getItemsToExport() {
   const resp = await sendMessage({ type: 'GET_TWEETS', limit: 100000, offset: 0 });
   if (!resp.ok) return [];
@@ -310,7 +303,6 @@ getEl('exportNowBtn').addEventListener('click', async () => {
   getEl('countText').textContent = '已触发后台导出，请查看下载目录';
 });
 
-// ========== 搜索 ==========
 getEl('searchBox').addEventListener('input', async () => {
   const q = getEl('searchBox').value.trim();
   if (q === '') {
@@ -324,7 +316,6 @@ getEl('searchBox').addEventListener('input', async () => {
   }
 });
 
-// ========== 日志 ==========
 function loadLogs() {
   chrome.storage.local.get({ operationLogs: [] }, (data) => {
     const logs = data.operationLogs || [];
@@ -339,7 +330,6 @@ function loadLogs() {
   });
 }
 
-// ========== 健康状态 ==========
 async function loadHealth() {
   const resp = await sendMessage({ type: 'GET_HEALTH' });
   const dot = getEl('healthDot');
@@ -350,7 +340,6 @@ async function loadHealth() {
   }
 }
 
-// ========== 折叠面板 ==========
 function setupCollapsible(headerId, bodyId) {
   const header = getEl(headerId);
   const body = getEl(bodyId);
@@ -362,7 +351,6 @@ function setupCollapsible(headerId, bodyId) {
   });
 }
 
-// ========== 初始化 ==========
 (async () => {
   await loadConfig();
   await updateCount();

@@ -1,6 +1,17 @@
-# X Timeline Collector & Auto Liker Pro v3.0
+# X Timeline Collector & Auto Liker Pro v3.1
 
 自动收集 X 时间线帖子链接，支持过滤、自动滚动、条件点赞、正则过滤、自动打标签、IndexedDB 存储、Profile 切换、健康检测的浏览器扩展。
+
+## 架构
+
+```
+manifest.json      — 扩展清单（v3.1.0）
+background.js      — Service Worker 主入口（业务逻辑）
+db.js              — IndexedDB 封装（纯数据库模块，export 给 background.js import）
+content.js         — 页面注入脚本（采集、过滤、打标签、点赞、滚动、健康检测）
+popup.html/js      — 配置面板
+README.md          — 本文档
+```
 
 ## 功能
 
@@ -89,8 +100,6 @@
 ```
 
 ## 标签规则格式
-
-在 popup 的「标签规则」文本框中输入，格式：
 
 ```
 标签1:关键词1,关键词2;标签2:关键词3
