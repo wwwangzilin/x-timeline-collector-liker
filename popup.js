@@ -1,91 +1,247 @@
 // popup.js
 const STORAGE_KEY = 'collectedLinks';
+const CONFIG_KEY = 'config';
+const LOG_KEY = 'operationLogs';
+const DAILY_LIKE_KEY = 'dailyLikeCount';
+
 const DEFAULT_CONFIG = {
   autoCollect: true,
   autoLike: false,
   skipAds: true,
-  likeMinDelay: 1500,
-  likeMaxDelay: 4000,
+  autoScroll: false,
+  scrollInterval: 2000,
+  maxScrolls: 50,
+  scrollMaxMinutes: 10,
+  authorWhitelist: '',
+  authorBlacklist: '',
+  keywordInclude: '',
+  keywordExclude: '',
+  minLikes: 0,
+  minRetweets: 0,
+  minReplies: 0,
+  timeWindowHours: 0,
+  likeCondition: 'all',
+  likeDailyLimit: 0,
+  webhookEnabled: false,
+  webhookUrl: '',
+  autoExportEnabled: false,
+  autoExportHour: '09:00',
+  autoExportFormat: 'json',
+  exportUnseenOnly: true,
 };
 
-const autoCollectCheckbox = document.getElementById('autoCollect');
-const autoLikeCheckbox = document.getElementById('autoLike');
-const skipAdsCheckbox = document.getElementById('skipAds');
-const countText = document.getElementById('countText');
-const copyBtn = document.getElementById('copyBtn');
-const exportBtn = document.getElementById('exportBtn');
-const clearBtn = document.getElementById('clearBtn');
+const booleanFields = ['autoCollect', 'autoLike', 'skipAds', 'autoScroll', 'webhookEnabled', 'autoExportEnabled', 'exportUnseenOnly'];
+const textFields = ['authorWhitelist', 'authorBlacklist', 'keywordInclude', 'keywordExclude', 'webhookUrl'];
+const numberFields = ['scrollInterval', 'maxScrolls', 'likeDailyLimit', 'minLikes', 'minRetweets', 'minReplies', 'timeWindowHours'];
+const selectFields = ['likeCondition', 'autoExportFormat'];
 
 let config = { ...DEFAULT_CONFIG };
 
+function getEl(id) { return document.getElementById(id); }
+
 function updateCount() {
   chrome.storage.local.get({ [STORAGE_KEY]: [] }, (data) => {
-    const links = data[STORAGE_KEY] || [];
-    countText.textContent = `已收集：${links.length} 条链接`;
+    const items = data[STORAGE_KEY] || [];
+    const unseen = items.filter((i) => !i.exported).length;
+    getEl('countText').textContent = `已收集：${items.length} 条（未导出 ${unseen} 条）`;
+    renderPreview(items);
   });
+}
+
+function renderPreview(items) {
+  const list = getEl('previewList');
+  list.innerHTML = '';
+  if (items.length === 0) {
+    list.innerHTML = '<div class="preview-item">暂无数据</div>';
+    return;
+  }
+  const recent = items.slice(-50).reverse();
+  for (const item of recent) {
+    const div = document.createElement('div');
+    div.className = 'preview-item';
+    div.title = item.url;
+    div.innerHTML = `
+      <div class="preview-author">@${escapeHtml(item.author || 'unknown')}</div>
+      <div class="preview-text">${escapeHtml(item.text || '')}</div>
+      <div class="preview-meta">❤️${item.likes || 0} 🔁${item.retweets || 0} 💬${item.replies || 0} · ${new Date(item.timestamp).toLocaleString()}</div>
+    `;
+    div.addEventListener('click', () => window.open(item.url, '_blank'));
+    list.appendChild(div);
+  }
+}
+
+function escapeHtml(s) {
+  const div = document.createElement('div');
+  div.textContent = s;
+  return div.innerHTML;
 }
 
 function loadConfig() {
   chrome.storage.sync.get({ config: DEFAULT_CONFIG }, (data) => {
     config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
-    autoCollectCheckbox.checked = config.autoCollect;
-    autoLikeCheckbox.checked = config.autoLike;
-    skipAdsCheckbox.checked = config.skipAds;
+    for (const field of booleanFields) getEl(field).checked = config[field];
+    for (const field of textFields) getEl(field).value = config[field] || '';
+    for (const field of numberFields) getEl(field).value = config[field] ?? '';
+    for (const field of selectFields) getEl(field).value = config[field];
+    getEl('autoExportHour').value = config.autoExportHour || '09:00';
   });
 }
 
 function saveConfig() {
-  config.autoCollect = autoCollectCheckbox.checked;
-  config.autoLike = autoLikeCheckbox.checked;
-  config.skipAds = skipAdsCheckbox.checked;
+  for (const field of booleanFields) config[field] = getEl(field).checked;
+  for (const field of textFields) config[field] = getEl(field).value.trim();
+  for (const field of numberFields) {
+    const v = getEl(field).value;
+    config[field] = v === '' ? 0 : Number(v);
+  }
+  for (const field of selectFields) config[field] = getEl(field).value;
+  config.autoExportHour = getEl('autoExportHour').value;
   chrome.storage.sync.set({ config });
 }
 
-autoCollectCheckbox.addEventListener('change', saveConfig);
-autoLikeCheckbox.addEventListener('change', saveConfig);
-skipAdsCheckbox.addEventListener('change', saveConfig);
+function attachInputListeners() {
+  for (const field of booleanFields) getEl(field).addEventListener('change', saveConfig);
+  for (const field of [...textFields, ...numberFields, ...selectFields]) getEl(field).addEventListener('change', saveConfig);
+  getEl('autoExportHour').addEventListener('change', saveConfig);
+}
 
-copyBtn.addEventListener('click', async () => {
-  chrome.storage.local.get({ [STORAGE_KEY]: [] }, async (data) => {
-    const links = data[STORAGE_KEY] || [];
-    if (links.length === 0) {
-      countText.textContent = '喵，还没有收集到链接呢';
+function getItemsToExport(callback) {
+  chrome.storage.local.get({ [STORAGE_KEY]: [] }, (data) => {
+    const all = data[STORAGE_KEY] || [];
+    callback(config.exportUnseenOnly ? all.filter((i) => !i.exported) : all);
+  });
+}
+
+function markExported(items) {
+  chrome.storage.local.get({ [STORAGE_KEY]: [] }, (data) => {
+    const all = data[STORAGE_KEY] || [];
+    const ids = new Set(items.map((i) => i.id));
+    const updated = all.map((item) => (ids.has(item.id) ? { ...item, exported: true } : item));
+    chrome.storage.local.set({ [STORAGE_KEY]: updated }, () => updateCount());
+  });
+}
+
+function download(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+getEl('copyBtn').addEventListener('click', async () => {
+  getItemsToExport(async (items) => {
+    if (items.length === 0) {
+      getEl('countText').textContent = '喵，没有未导出的链接';
       return;
     }
     try {
-      await navigator.clipboard.writeText(links.join('\n'));
-      countText.textContent = `已复制 ${links.length} 条链接到剪贴板`;
+      await navigator.clipboard.writeText(items.map((i) => i.url).join('\n'));
+      getEl('countText').textContent = `已复制 ${items.length} 条链接`;
+      markExported(items);
     } catch (e) {
-      countText.textContent = '复制失败，请手动导出喵';
+      getEl('countText').textContent = '复制失败，请用导出功能喵';
     }
   });
 });
 
-exportBtn.addEventListener('click', () => {
-  chrome.storage.local.get({ [STORAGE_KEY]: [] }, (data) => {
-    const links = data[STORAGE_KEY] || [];
-    const blob = new Blob([links.join('\n')], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `x-links-${Date.now()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-    countText.textContent = `已导出 ${links.length} 条链接`;
+getEl('exportTxtBtn').addEventListener('click', () => {
+  getItemsToExport((items) => {
+    if (items.length === 0) {
+      getEl('countText').textContent = '喵，没有未导出的数据';
+      return;
+    }
+    download(items.map((i) => i.url).join('\n'), `x-links-${Date.now()}.txt`, 'text/plain;charset=utf-8');
+    markExported(items);
   });
 });
 
-clearBtn.addEventListener('click', () => {
-  chrome.storage.local.set({ [STORAGE_KEY]: [] }, () => {
-    updateCount();
+getEl('exportJsonBtn').addEventListener('click', () => {
+  getItemsToExport((items) => {
+    if (items.length === 0) {
+      getEl('countText').textContent = '喵，没有未导出的数据';
+      return;
+    }
+    download(JSON.stringify(items, null, 2), `x-data-${Date.now()}.json`, 'application/json');
+    markExported(items);
   });
 });
+
+getEl('exportCsvBtn').addEventListener('click', () => {
+  getItemsToExport((items) => {
+    if (items.length === 0) {
+      getEl('countText').textContent = '喵，没有未导出的数据';
+      return;
+    }
+    const header = ['url', 'author', 'text', 'timestamp', 'likes', 'retweets', 'replies', 'collectedAt'];
+    const escape = (v) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return s.includes(',') || s.includes('"') || s.includes('\n') ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const rows = items.map((i) => [i.url, i.author, i.text, i.timestamp, i.likes, i.retweets, i.replies, i.collectedAt].map(escape).join(','));
+    download([header.join(','), ...rows].join('\n'), `x-data-${Date.now()}.csv`, 'text/csv;charset=utf-8');
+    markExported(items);
+  });
+});
+
+getEl('markExportedBtn').addEventListener('click', () => {
+  chrome.storage.local.get({ [STORAGE_KEY]: [] }, (data) => {
+    const all = data[STORAGE_KEY] || [];
+    const updated = all.map((item) => ({ ...item, exported: true }));
+    chrome.storage.local.set({ [STORAGE_KEY]: updated }, () => {
+      updateCount();
+      getEl('countText').textContent = '已全部标记为已导出';
+    });
+  });
+});
+
+getEl('clearBtn').addEventListener('click', () => {
+  if (!confirm('确定清空所有已收集数据吗？')) return;
+  chrome.storage.local.set({ [STORAGE_KEY]: [] }, () => updateCount());
+});
+
+getEl('exportNowBtn').addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'EXPORT_NOW' });
+  getEl('countText').textContent = '已触发后台导出，请查看下载目录';
+});
+
+function loadLogs() {
+  chrome.storage.local.get({ [LOG_KEY]: [] }, (data) => {
+    const logs = data[LOG_KEY] || [];
+    const box = getEl('logBox');
+    if (logs.length === 0) {
+      box.textContent = '暂无日志';
+      return;
+    }
+    box.textContent = logs.slice(0, 50)
+      .map((l) => `[${new Date(l.time).toLocaleTimeString()}] [${l.type}] ${l.message}`)
+      .join('\n');
+  });
+}
+
+function setupCollapsible(headerId, bodyId) {
+  const header = getEl(headerId);
+  const body = getEl(bodyId);
+  header.addEventListener('click', () => {
+    header.classList.toggle('open');
+    body.classList.toggle('open');
+    if (headerId === 'logHeader' && body.classList.contains('open')) loadLogs();
+    if (headerId === 'previewHeader' && body.classList.contains('open')) updateCount();
+  });
+}
 
 loadConfig();
 updateCount();
+loadLogs();
+attachInputListeners();
+setupCollapsible('previewHeader', 'previewBody');
+setupCollapsible('logHeader', 'logBody');
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes[STORAGE_KEY]) {
-    updateCount();
+  if (area === 'local' && changes[STORAGE_KEY]) updateCount();
+  if (area === 'local' && changes[LOG_KEY]) {
+    if (getEl('logBody').classList.contains('open')) loadLogs();
   }
 });

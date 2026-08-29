@@ -1,10 +1,18 @@
 {
   "manifest_version": 3,
-  "name": "X Timeline Collector & Auto Liker",
-  "version": "1.1.0",
-  "description": "自动收集 X 时间线帖子链接（可跳过广告）并自动点赞",
-  "permissions": ["storage", "activeTab"],
-  "host_permissions": ["https://x.com/*", "https://twitter.com/*"],
+  "name": "X Timeline Collector & Auto Liker Pro",
+  "version": "2.0.0",
+  "description": "自动收集 X 时间线帖子链接，支持过滤、自动滚动、条件点赞、Webhook 推送、定时导出",
+  "permissions": ["storage", "alarms", "downloads"],
+  "host_permissions": [
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": ["https://x.com/*", "https://twitter.com/*"],
@@ -14,6 +22,6 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "X 收集器"
+    "default_title": "X 收集器 Pro"
   }
 }
