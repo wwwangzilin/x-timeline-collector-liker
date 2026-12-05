@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://x.com/" },
+        { "header": "Origin", "operation": "set", "value": "https://x.com" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||pbs.twimg.com/media/",
+      "resourceTypes": ["image", "xmlhttprequest", "media", "other"]
+    }
+  }
+]
