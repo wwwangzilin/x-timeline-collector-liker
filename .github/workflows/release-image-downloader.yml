@@ -1,0 +1,48 @@
+name: Release X Image Downloader
+
+on:
+  push:
+    tags:
+      - 'img-v*'
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package zip
+        run: |
+          cd x-image-downloader
+          zip -r ../x-image-downloader-${{ github.ref_name }}.zip . -x 'test/*'
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "X Image Downloader ${{ github.ref_name }}"
+          body: |
+            ## X 时间流图片下载器 ${{ github.ref_name }}
+
+            自动收集 X (Twitter) 时间流上加载的原图，按 `用户名/推文ID_图片ID.jpg` 归档保存。
+
+            ### 安装
+            1. 解压 zip
+            2. 打开 `chrome://extensions`，开启开发者模式
+            3. 「加载已解压的扩展程序」，选择解压后的文件夹
+            4. 打开 x.com，右下角出现控制面板
+
+            ### 功能
+            - 边看边存（自动收集时间流图片）
+            - 只下原图（`name=orig`）
+            - 按 用户名/推文ID 归档，自动去重
+            - 可选自动滚动
+            - 跳过头像 / emoji / 视频帧
+          files: |
+            x-image-downloader-${{ github.ref_name }}.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
