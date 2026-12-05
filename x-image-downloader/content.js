@@ -1,252 +1,358 @@
-/* X 时间流图片收集器 —— content script */
+/* X 时间流图片收集器 —— content script
+   职责：从 DOM 抓图片、反查推文信息、去重后交给 background 下载。
+   下载队列/重试/统计都在 background，页面刷新不丢。 */
 (() => {
-  if (window.__xImgDL) return; // 防重复注入
-  window.__xImgDL = true;
+  if (window.__xidlInjected) return;
+  window.__xidlInjected = true;
 
-  // ---------- 原图 URL 提取 ----------
-  const MEDIA_PATH_RE = /^\/media\/([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9]{2,4}))?$/;
-  function toOrig(rawUrl) {
-    if (!rawUrl || typeof rawUrl !== "string") return null;
-    let u;
-    try { u = new URL(rawUrl, "https://x.com/"); } catch { return null; }
-    if (u.hostname !== "pbs.twimg.com") return null;
-    const m = MEDIA_PATH_RE.exec(u.pathname);
-    if (!m) return null;
-    const mediaId = m[1];
-    let format = (u.searchParams.get("format") || m[2] || "jpg").toLowerCase();
-    if (format === "jpeg") format = "jpg";
-    return {
-      mediaId,
-      format,
-      url: `https://pbs.twimg.com/media/${mediaId}?format=${format}&name=orig`,
-      key: `${mediaId}.${format}`,
-    };
-  }
+  const L = globalThis.XIDL;
+  if (!L) { console.warn("[X图片] lib.js 未加载"); return; }
 
-  // ---------- 从 DOM 反查推文信息 ----------
+  // ---------- 状态 ----------
+  const seen = new Set();              // 本页已提交给 background 的 mediaKey
+  const perTweetCount = new Map();     // tweetId -> 已收张数
+  let bgState = null;                  // 来自 background 的最新状态
+  let hoverMode = false;
+  let autoScrollTimer = null;
+  let enabled = true;
+
+  // ---------- 推文信息提取 ----------
   const STATUS_RE = /^\/([A-Za-z0-9_]+)\/status\/(\d+)/;
+
   function tweetInfoFor(el) {
     let node = el;
     for (let i = 0; i < 12 && node; i++, node = node.parentElement) {
       if (node.nodeType !== 1) continue;
-      if (node.tagName === "ARTICLE") {
-        // article 内找 /user/status/id 链接
-        const links = node.querySelectorAll('a[href*="/status/"]');
-        for (const a of links) {
-          const mm = STATUS_RE.exec(new URL(a.href, location.origin).pathname);
-          if (mm) return { screenName: mm[1], tweetId: mm[2] };
-        }
-        // 兜底：article 内第一个 /用户名 链接
-        const ul = node.querySelector('a[href^="/"]');
-        if (ul) {
-          const seg = ul.getAttribute("href").split("/").filter(Boolean)[0];
-          if (seg) return { screenName: seg, tweetId: `unknown_${Date.now()}` };
-        }
-      }
+      if (node.tagName === "ARTICLE") return infoFromArticle(node);
     }
     return null;
   }
 
-  // ---------- 采集 ----------
-  const seen = new Set();          // mediaKey 去重
-  const queue = [];                // 待下载
-  let stats = { found: 0 };
-
-  function collectFrom(root = document) {
-    const imgs = root.querySelectorAll('img[src*="pbs.twimg.com/media/"], img[srcset*="pbs.twimg.com/media/"]');
-    let added = 0;
-    for (const img of imgs) if (handleImg(img)) added++;
-    return added;
-  }
-
-  function handleImg(img) {
-    if (!img || img.dataset?.__xidSeen === "1") return false;
-    // srcset 里挑最大那张
-    let best = img.currentSrc || img.src;
-    if (img.srcset) {
-      for (const part of img.srcset.split(",")) {
-        const url = part.trim().split(/\s+/)[0];
-        if (url && url.length > (best || "").length) best = url;
+  function infoFromArticle(article) {
+    let screenName = "", tweetId = "";
+    const links = article.querySelectorAll('a[href*="/status/"]');
+    for (const a of links) {
+      const m = STATUS_RE.exec(new URL(a.getAttribute("href"), location.origin).pathname);
+      if (m) { screenName = m[1]; tweetId = m[2]; break; }
+    }
+    if (!tweetId) {
+      const ul = article.querySelector('a[href^="/"]');
+      if (ul) {
+        const seg = (ul.getAttribute("href") || "").split("/").filter(Boolean)[0];
+        if (seg) screenName = seg;
       }
     }
-    const orig = toOrig(best);
-    if (!orig || seen.has(orig.key)) return false;
+    const timeEl = article.querySelector("time[datetime]");
+    const dateMs = timeEl ? Date.parse(timeEl.getAttribute("datetime")) || 0 : 0;
+    const isRetweet = !!article.querySelector('[data-testid="socialContext"]');
+    return { screenName, tweetId, dateMs, isRetweet };
+  }
+
+  // ---------- 单张图片处理 ----------
+  function handleImg(img) {
+    if (!img || img.dataset.__xidlSeen === "1") return false;
+    if (hoverMode && !img.matches(":hover")) return false;
+
+    const base = img.currentSrc || img.getAttribute("src") || "";
+    const best = L.pickLargestFromSrcset(img.getAttribute("srcset"), base);
+    const orig = L.toOrig(best);
+    if (!orig) return false;
+    if (seen.has(orig.key)) return false;
+
     const info = tweetInfoFor(img);
     if (!info) return false;
+
+    // 同一推文张数上限（页面侧先挡一层，减少无效消息）
+    const tKey = info.tweetId || "";
+    const n = perTweetCount.get(tKey) || 0;
+
     seen.add(orig.key);
-    img.dataset.__xidSeen = "1";
-    queue.push({ ...orig, ...info });
-    stats.found = seen.size;
-    updateBadge();
-    if (state.auto) flush();
+    img.dataset.__xidlSeen = "1";
+    if (tKey) perTweetCount.set(tKey, n + 1);
+
+    send({
+      type: "xidl:enqueue",
+      items: [{
+        url: orig.url,
+        screenName: info.screenName,
+        tweetId: info.tweetId,
+        dateMs: info.dateMs,
+        isRetweet: info.isRetweet,
+        index: n,
+        width: img.naturalWidth || 0,
+        height: img.naturalHeight || 0,
+      }],
+    });
+    bumpLocal(orig.key);
     return true;
   }
 
-  // ---------- 状态 & 设置 ----------
-  const state = {
-    auto: true,           // 边看边存 开关
-    autoScroll: false,    // 自动滚动 开关
-    delayMs: 350,         // 下载间隔，防限流
-    downloading: false,
-  };
-
-  // ---------- 下载 ----------
-  async function flush() {
-    if (state.downloading || queue.length === 0) return;
-    state.downloading = true;
-    while (queue.length) {
-      const item = queue.shift();
-      // 每张之间限速，避免 pbs.twimg.com 触发限流
-      const safeUser = (item.screenName || "unknown").replace(/[^A-Za-z0-9_]/g, "");
-      const filename = `X图片/${safeUser}/${item.tweetId}_${item.mediaId}.${item.format}`;
-      try {
-        await sendMessage({
-          type: "download",
-          url: item.url,
-          filename,
-        });
-        stats.done = (stats.done || 0) + 1;
-      } catch (e) {
-        console.warn("[X图片] 下载失败", item.url, e);
-        stats.failed = (stats.failed || 0) + 1;
-      } finally {
-        await sleep(state.delayMs);
-      }
-      updateBadge();
-    }
-    state.downloading = false;
+  function scanNode(node) {
+    if (!node || node.nodeType !== 1) return 0;
+    let added = 0;
+    if (node.tagName === "IMG") added += handleImg(node) ? 1 : 0;
+    const imgs = node.querySelectorAll?.('img[src*="pbs.twimg.com/media/"], img[srcset*="pbs.twimg.com/media/"]');
+    if (imgs) for (const i of imgs) added += handleImg(i) ? 1 : 0;
+    return added;
   }
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  function sendMessage(msg) {
-    return new Promise((resolve, reject) => {
+  function scanAll() {
+    let added = 0;
+    document.querySelectorAll('article').forEach((a) => { added += scanNode(a); });
+    return added;
+  }
+
+  // ---------- 消息 ----------
+  function send(msg) {
+    try {
       chrome.runtime.sendMessage(msg, (resp) => {
-        if (chrome.runtime.lastError) return reject(chrome.runtime.lastError);
-        if (!resp || !resp.ok) return reject(new Error(resp?.error || "unknown"));
-        resolve(resp);
+        if (chrome.runtime.lastError) return;
+        if (resp && resp.state) applyState(resp.state);
       });
-    });
+    } catch (e) { /* 扩展被重载时忽略 */ }
   }
 
   // ---------- 自动滚动 ----------
-  let scrollTimer = null;
   function startAutoScroll() {
     stopAutoScroll();
-    scrollTimer = setInterval(() => {
-      if (!state.autoScroll) return stopAutoScroll();
+    autoScrollTimer = setInterval(() => {
+      if (!enabled) return;
       window.scrollBy(0, Math.round(window.innerHeight * 0.85));
-      collectFrom(); // 滚动后立刻扫一遍
-    }, 900);
+      setTimeout(scanAll, 400);
+    }, 1100);
   }
   function stopAutoScroll() {
-    if (scrollTimer) clearInterval(scrollTimer);
-    scrollTimer = null;
+    if (autoScrollTimer) clearInterval(autoScrollTimer);
+    autoScrollTimer = null;
   }
 
-  // ---------- MutationObserver ----------
-  // 防递归：collectFrom 只读 DOM，不改 DOM；但面板自身变动也不应触发采集
-  let moScheduled = false;
-  const pendingRoots = new Set();
-  const mo = new MutationObserver((records) => {
-    let touched = false;
-    for (const r of records) {
-      for (const n of r.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        if (seenEl(n) || n.closest?.("#__x-imgdl-panel")) continue;
-        pendingRoots.add(n);
-        touched = true;
-      }
-    }
-    if (!touched || moScheduled) return;
-    moScheduled = true;
-    // 合并同一轮变动，避免每条推文都扫全页
-    setTimeout(() => {
-      moScheduled = false;
-      const roots = Array.from(pendingRoots);
-      pendingRoots.clear();
-      for (const root of roots) scanNode(root);
-    }, 250);
-  });
-  function seenEl(n) { return n.nodeType === 1 && n.id === "__x-imgdl-panel"; }
-  mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
-
-  // 扫描单个节点：节点自身是 img 也要算，子节点也要算
-  function scanNode(node) {
-    const hits = [];
-    if (node.tagName === "IMG") hits.push(node);
-    node.querySelectorAll?.('img[src*="pbs.twimg.com/media/"], img[srcset*="pbs.twimg.com/media/"]').forEach((i) => hits.push(i));
-    for (const img of hits) handleImg(img);
-  }
-
-  // ---------- 悬浮面板 ----------
+  // ---------- 面板 ----------
   const panel = document.createElement("div");
-  panel.id = "__x-imgdl-panel";
+  panel.id = "__xidl-panel";
   panel.innerHTML = `
-    <div class="xid-head">
-      <span class="xid-title">X 图片下载</span>
-      <button id="xid-min" class="xid-min" title="收起">—</button>
+    <div class="xidl-head">
+      <span class="xidl-title">X 图片下载</span>
+      <span class="xidl-badge" id="xidl-badge">0</span>
+      <button id="xidl-min" class="xidl-min" title="收起">—</button>
     </div>
-    <div class="xid-body">
-      <div class="xid-row">
-        <label><input type="checkbox" id="xid-auto" checked> 边看边存</label>
-        <label><input type="checkbox" id="xid-scroll"> 自动滚动</label>
+    <div class="xidl-body">
+      <div class="xidl-row">
+        <label><input type="checkbox" id="xidl-enabled" checked> 启用</label>
+        <label><input type="checkbox" id="xidl-scroll"> 自动滚动</label>
+        <label title="只收集鼠标悬停的图"><input type="checkbox" id="xidl-hover"> 悬停才收</label>
       </div>
-      <div class="xid-stat">
-        <span>已发现 <b id="xid-found">0</b></span>
-        <span>已下载 <b id="xid-done">0</b></span>
-        <span>失败 <b id="xid-failed">0</b></span>
+      <div class="xidl-stat">
+        <span>发现 <b id="xidl-found">0</b></span>
+        <span>完成 <b id="xidl-done">0</b></span>
+        <span>失败 <b id="xidl-failed">0</b></span>
+        <span>队列 <b id="xidl-queued">0</b></span>
       </div>
-      <div class="xid-actions">
-        <button id="xid-flush">立即下载队列</button>
-        <button id="xid-reset" title="清空去重记录">重置</button>
+      <div class="xidl-bar"><i id="xidl-bar-fill"></i></div>
+      <div class="xidl-size" id="xidl-size">已下载 0 B</div>
+      <div class="xidl-actions">
+        <button id="xidl-pause">暂停</button>
+        <button id="xidl-retry" title="重试失败项">重试</button>
+        <button id="xidl-open" title="打开下载目录">目录</button>
       </div>
-      <div class="xid-tip">滚动页面即可自动收集；已去重</div>
+      <details class="xidl-adv">
+        <summary>高级设置</summary>
+        <label class="xidl-fld">保存到子目录
+          <input id="xidl-root" type="text" placeholder="X图片">
+        </label>
+        <label class="xidl-fld">文件名模板
+          <input id="xidl-tpl" type="text" placeholder="{tweetId}_{mediaId}">
+        </label>
+        <div class="xidl-tpl-tip">可用：{user} {tweetId} {mediaId} {date} {time} {index} {ext}</div>
+        <label class="xidl-fld">黑名单用户（逗号分隔）
+          <input id="xidl-block" type="text" placeholder="spam_account">
+        </label>
+        <label class="xidl-fld">只收这些用户（留空=全部）
+          <input id="xidl-allow" type="text" placeholder="friend_a, friend_b">
+        </label>
+        <div class="xidl-row2">
+          <label><input type="checkbox" id="xidl-month"> 按月归档</label>
+          <label><input type="checkbox" id="xidl-retweet"> 跳过转推</label>
+        </div>
+        <div class="xidl-row2">
+          <label class="xidl-num">最小尺寸
+            <input id="xidl-mindim" type="number" min="0" step="50" placeholder="0">
+          </label>
+          <label class="xidl-num">最多天数
+            <input id="xidl-maxage" type="number" min="0" placeholder="0">
+          </label>
+        </div>
+        <div class="xidl-row2">
+          <label class="xidl-num">单推最多
+            <input id="xidl-maxper" type="number" min="0" placeholder="0">
+          </label>
+          <label class="xidl-num">并发
+            <input id="xidl-conc" type="number" min="1" max="5" placeholder="2">
+          </label>
+        </div>
+        <div class="xidl-actions2">
+          <button id="xidl-save">保存</button>
+          <button id="xidl-clearhist" title="清空已下载记录，让旧图可重新下载">清空记录</button>
+        </div>
+        <div class="xidl-tip" id="xidl-tip"></div>
+      </details>
     </div>
   `;
   (document.body || document.documentElement).appendChild(panel);
 
-  const $ = (id) => panel.querySelector("#" + id);
-  function updateBadge() {
-    $("xid-found").textContent = stats.found;
-    $("xid-done").textContent = stats.done || 0;
-    $("xid-failed").textContent = stats.failed || 0;
+  const ui = {
+    badge: panel.querySelector("#xidl-badge"),
+    found: panel.querySelector("#xidl-found"),
+    done: panel.querySelector("#xidl-done"),
+    failed: panel.querySelector("#xidl-failed"),
+    queued: panel.querySelector("#xidl-queued"),
+    barFill: panel.querySelector("#xidl-bar-fill"),
+    size: panel.querySelector("#xidl-size"),
+    enabled: panel.querySelector("#xidl-enabled"),
+    scrollToggle: panel.querySelector("#xidl-scroll"),
+    hover: panel.querySelector("#xidl-hover"),
+    pause: panel.querySelector("#xidl-pause"),
+    retry: panel.querySelector("#xidl-retry"),
+    open: panel.querySelector("#xidl-open"),
+    root: panel.querySelector("#xidl-root"),
+    tpl: panel.querySelector("#xidl-tpl"),
+    block: panel.querySelector("#xidl-block"),
+    allow: panel.querySelector("#xidl-allow"),
+    month: panel.querySelector("#xidl-month"),
+    retweet: panel.querySelector("#xidl-retweet"),
+    mindim: panel.querySelector("#xidl-mindim"),
+    maxage: panel.querySelector("#xidl-maxage"),
+    maxper: panel.querySelector("#xidl-maxper"),
+    conc: panel.querySelector("#xidl-conc"),
+    save: panel.querySelector("#xidl-save"),
+    clearhist: panel.querySelector("#xidl-clearhist"),
+    tip: panel.querySelector("#xidl-tip"),
+  };
+
+  let localFound = 0;
+  function bumpLocal() { localFound++; ui.badge.textContent = localFound; }
+
+  function applyState(s) {
+    if (!s) return;
+    bgState = s;
+    const st = s.stats || {};
+    ui.found.textContent = st.found || 0;
+    ui.done.textContent = st.done || 0;
+    ui.failed.textContent = st.failed || 0;
+    ui.queued.textContent = s.queued || 0;
+    ui.size.textContent = "已下载 " + L.humanBytes(st.bytes || 0);
+    const total = (st.done || 0) + (st.queued || 0) + (st.failed || 0);
+    const pct = total > 0 ? Math.round(((st.done || 0) / total) * 100) : 0;
+    ui.barFill.style.width = pct + "%";
+    ui.pause.textContent = s.paused ? "继续" : "暂停";
+    ui.pause.classList.toggle("xidl-paused", !!s.paused);
+
+    // 用设置同步表单（避免打字被覆盖：只在未聚焦时写）
+    const cfg = s.settings || {};
+    if (document.activeElement !== ui.root) ui.root.value = cfg.rootFolder || "";
+    if (document.activeElement !== ui.tpl) ui.tpl.value = cfg.filenameTemplate || "";
+    if (document.activeElement !== ui.block) ui.block.value = cfg.userBlock || "";
+    if (document.activeElement !== ui.allow) ui.allow.value = cfg.userAllow || "";
+    if (document.activeElement !== ui.mindim) ui.mindim.value = cfg.minDimension || "";
+    if (document.activeElement !== ui.maxage) ui.maxage.value = cfg.maxAgeDays || "";
+    if (document.activeElement !== ui.maxper) ui.maxper.value = cfg.maxPerTweet || "";
+    if (document.activeElement !== ui.conc) ui.conc.value = cfg.concurrency || 2;
+    ui.month.checked = !!cfg.archiveByMonth;
+    ui.retweet.checked = !!cfg.skipRetweets;
+    if (typeof cfg.enabled === "boolean" && document.activeElement !== ui.enabled) {
+      ui.enabled.checked = cfg.enabled;
+      enabled = cfg.enabled;
+      if (!enabled) { stopAutoScroll(); ui.scrollToggle.checked = false; }
+    }
   }
-  $("xid-auto").addEventListener("change", (e) => {
-    state.auto = e.target.checked;
-    saveSettings();
-    if (state.auto) flush();
+
+  // ---------- 控件事件 ----------
+  ui.enabled.addEventListener("change", (e) => {
+    enabled = e.target.checked;
+    if (!enabled) { stopAutoScroll(); ui.scrollToggle.checked = false; }
+    send({ type: "xidl:setSettings", patch: { enabled } });
   });
-  $("xid-scroll").addEventListener("change", (e) => {
-    state.autoScroll = e.target.checked;
-    saveSettings();
-    if (state.autoScroll) startAutoScroll(); else stopAutoScroll();
+  ui.scrollToggle.addEventListener("change", (e) => {
+    e.target.checked ? startAutoScroll() : stopAutoScroll();
+  });
+  ui.hover.addEventListener("change", (e) => {
+    hoverMode = e.target.checked;
+    ui.tip.textContent = hoverMode ? "悬停模式：只收集鼠标指着的图" : "";
+  });
+  ui.pause.addEventListener("click", () => {
+    const isPaused = bgState && bgState.paused;
+    send({ type: isPaused ? "xidl:resume" : "xidl:pause" });
+  });
+  ui.retry.addEventListener("click", () => send({ type: "xidl:retryFailed" }));
+  ui.open.addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "xidl:openFolder" }, () => void chrome.runtime.lastError);
+  });
+  ui.save.addEventListener("click", () => {
+    const patch = {
+      rootFolder: ui.root.value.trim() || "X图片",
+      filenameTemplate: ui.tpl.value.trim() || L.DEFAULT_TEMPLATE,
+      userBlock: ui.block.value.trim(),
+      userAllow: ui.allow.value.trim(),
+      archiveByMonth: ui.month.checked,
+      skipRetweets: ui.retweet.checked,
+      minDimension: Number(ui.mindim.value) || 0,
+      maxAgeDays: Number(ui.maxage.value) || 0,
+      maxPerTweet: Number(ui.maxper.value) || 0,
+      concurrency: Math.max(1, Math.min(5, Number(ui.conc.value) || 2)),
+    };
+    send({ type: "xidl:setSettings", patch });
+    ui.tip.textContent = "已保存";
+    setTimeout(() => { ui.tip.textContent = ""; }, 1500);
+  });
+  ui.clearhist.addEventListener("click", () => {
+    if (!confirm("清空下载记录？清空后已下过的图会重新出现在队列里（文件不会删除）。")) return;
+    seen.clear();
+    perTweetCount.clear();
+    document.querySelectorAll("img[data-__xidl-seen]").forEach((i) => delete i.dataset.__xidlSeen);
+    send({ type: "xidl:clearHistory" });
+    ui.tip.textContent = "记录已清空";
+  });
+  panel.querySelector("#xidl-min").addEventListener("click", () => panel.classList.toggle("xidl-collapsed"));
+
+  // ---------- MutationObserver ----------
+  let moTimer = null;
+  const pending = new Set();
+  const mo = new MutationObserver((records) => {
+    for (const r of records) {
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.id === "__xidl-panel" || n.closest?.("#__xidl-panel")) continue;
+        pending.add(n);
+      }
+    }
+    if (!pending.size || moTimer) return;
+    moTimer = setTimeout(() => {
+      moTimer = null;
+      const roots = Array.from(pending);
+      pending.clear();
+      if (!enabled) return;
+      for (const r of roots) scanNode(r);
+    }, 300);
+  });
+  mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
+
+  // 图片加载完成后再判一次尺寸（lazy-load 时 naturalWidth 还是 0）
+  document.addEventListener("load", (e) => {
+    const t = e.target;
+    if (t && t.tagName === "IMG" && enabled) handleImg(t);
+  }, true);
+
+  // ---------- 快捷键 ----------
+  document.addEventListener("keydown", (e) => {
+    if (!(e.altKey && e.shiftKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === "d") { e.preventDefault(); panel.classList.toggle("xidl-collapsed"); }
+    else if (k === "p") { e.preventDefault(); ui.pause.click(); }
+    else if (k === "s") { e.preventDefault(); ui.scrollToggle.click(); }
+    else if (k === "x") { e.preventDefault(); ui.enabled.click(); }
   });
 
-  function saveSettings() {
-    try { chrome.storage?.local.set({ auto: state.auto, autoScroll: state.autoScroll, delayMs: state.delayMs }); } catch {}
-  }
-  function loadSettings() {
-    try {
-      chrome.storage?.local.get(["auto", "autoScroll", "delayMs"], (v) => {
-        if (!v || chrome.runtime.lastError) return;
-        if (typeof v.auto === "boolean") { state.auto = v.auto; $("xid-auto").checked = v.auto; }
-        if (typeof v.autoScroll === "boolean") {
-          state.autoScroll = v.autoScroll; $("xid-scroll").checked = v.autoScroll;
-          if (v.autoScroll) startAutoScroll();
-        }
-        if (typeof v.delayMs === "number") state.delayMs = v.delayMs;
-      });
-    } catch {}
-  }
-  loadSettings();
-  $("xid-flush").addEventListener("click", () => flush());
-  $("xid-reset").addEventListener("click", () => {
-    seen.clear(); queue.length = 0; stats = { found: 0 };
-    updateBadge();
-  });
-  $("xid-min").addEventListener("click", () => panel.classList.toggle("xid-collapsed"));
-
-  // 初始扫描
-  setTimeout(() => collectFrom(), 800);
-  updateBadge();
+  // ---------- 启动 ----------
+  send({ type: "xidl:getState" });
+  setTimeout(scanAll, 900);
+  setTimeout(scanAll, 3000);
 })();
