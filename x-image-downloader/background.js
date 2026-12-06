@@ -25,6 +25,7 @@ const HISTORY_KEY = "downloadHistory";
 const HISTORY_CAP = 20000;
 
 let settings = { ...DEFAULTS };
+const QUEUE_CAP = 5000;      // 防自动滚动过快时队列无限膨胀
 let queue = [];              // { key, url, filename, attempts, ... }
 let inflight = new Map();    // downloadId -> queue item
 let history = new Set();
@@ -124,6 +125,7 @@ function enqueue(items) {
     const verdict = L.passesFilters(item, settings);
     if (!verdict.ok) { filtered++; continue; }
 
+    if (queue.length >= QUEUE_CAP) { filtered++; continue; }
     item.filename = L.buildPath(item, settings);
     queue.push(item);
     added++;

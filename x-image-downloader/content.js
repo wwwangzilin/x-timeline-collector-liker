@@ -9,7 +9,17 @@
   if (!L) { console.warn("[X图片] lib.js 未加载"); return; }
 
   // ---------- 状态 ----------
+  const SEEN_CAP = 8000;               // 防长时间浏览内存无限增长
   const seen = new Set();              // 本页已提交给 background 的 mediaKey
+  function markSeen(key) {
+    seen.add(key);
+    if (seen.size > SEEN_CAP) {
+      // Set 保持插入顺序，删掉最早的 1/4
+      const drop = Math.floor(SEEN_CAP / 4);
+      let i = 0;
+      for (const k of seen) { seen.delete(k); if (++i >= drop) break; }
+    }
+  }
   const perTweetCount = new Map();     // tweetId -> 已收张数
   let bgState = null;                  // 来自 background 的最新状态
   let hoverMode = false;
@@ -66,7 +76,7 @@
     const tKey = info.tweetId || "";
     const n = perTweetCount.get(tKey) || 0;
 
-    seen.add(orig.key);
+    markSeen(orig.key);
     img.dataset.__xidlSeen = "1";
     if (tKey) perTweetCount.set(tKey, n + 1);
 
@@ -240,7 +250,8 @@
     ui.failed.textContent = st.failed || 0;
     ui.queued.textContent = s.queued || 0;
     ui.size.textContent = "已下载 " + L.humanBytes(st.bytes || 0);
-    const total = (st.done || 0) + (st.queued || 0) + (st.failed || 0);
+    // 分母 = 已完成 + 排队中 + 下载中 + 失败（队列/进行中都只在顶层，不在 stats 里）
+    const total = (st.done || 0) + (st.failed || 0) + (s.queued || 0) + (s.inflight || 0);
     const pct = total > 0 ? Math.round(((st.done || 0) / total) * 100) : 0;
     ui.barFill.style.width = pct + "%";
     ui.pause.textContent = s.paused ? "继续" : "暂停";
@@ -349,6 +360,11 @@
     else if (k === "p") { e.preventDefault(); ui.pause.click(); }
     else if (k === "s") { e.preventDefault(); ui.scrollToggle.click(); }
     else if (k === "x") { e.preventDefault(); ui.enabled.click(); }
+  });
+
+  // ---------- 接收 background 推送 ----------
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === "xidl:state") applyState(msg.state);
   });
 
   // ---------- 启动 ----------
