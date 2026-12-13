@@ -12,6 +12,7 @@ const DEFAULTS = {
   enabled: true,
   concurrency: 2,
   serialMode: false,       // 串行下载：强制并发=1。并发过高被限流时用它求稳
+  unlimitedConcurrency: false,  // 不限并发：队列全开（内部封顶 32，避免几百个下载项同时创建）
   maxRetries: 2,
   retryDelayMs: 1500,
   failBreaker: 8,          // 连续失败多少次自动暂停；0 = 关闭熔断
@@ -106,6 +107,7 @@ let indexLog = [];           // 下载索引：每张已完成的图一条（出
 let saveIndexTimer = null;
 let sharedLists = { allow: new Set(), block: new Set() };   // 采集器的作者白/黑名单（含 Profile 合并结果）
 const rejected = new Set();  // 探测后因尺寸过小被拒的 key（仅内存，避免同页反复探测）
+const UNLIMITED_CAP = 32;     // 「不限并发」的内部安全上限
 let paused = false;
 let limiter = null, limiterCap = -1;
 /** 限速器跟随 ratePerMinute 自动重建，任何设置变更都无需额外调用。 */
@@ -434,10 +436,13 @@ function syncUi() {
 function pump() {
   syncUi();
   if (paused || settings.enabled === false) { syncAlarm(); return; }
-  // 串行模式优先；否则 1-8（Chrome 对同一站点约 6 条连接，超过 8 收益很低）
-  const limit = settings.serialMode === true
-    ? 1
-    : Math.max(1, Math.min(8, Number(settings.concurrency) || 1));
+  // 优先级：串行(1) > 不限并发(32) > 自定义(1-8)
+  // 不限并发仍然封顶 32：几百个下载项同时创建会把 Chrome 下载管理器压垮，
+  // 实际速率也远到不了那个量级（同站连接数有限）。
+  let limit;
+  if (settings.serialMode === true) limit = 1;
+  else if (settings.unlimitedConcurrency === true) limit = UNLIMITED_CAP;
+  else limit = Math.max(1, Math.min(8, Number(settings.concurrency) || 1));
   const now = Date.now();
 
   // 运行时段：时段外不下载，每分钟探一次（跨到时段内自动恢复）

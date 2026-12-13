@@ -379,6 +379,7 @@
       </div>
       <div class="xidl-bar"><i id="xidl-bar-fill"></i></div>
       <div class="xidl-size" id="xidl-size">已下载 0 B</div>
+      <div class="xidl-speed" id="xidl-speed"></div>
       <div class="xidl-actions">
         <button id="xidl-pause">暂停</button>
         <button id="xidl-retry" title="重试失败项">重试</button>
@@ -414,9 +415,14 @@
           <label><input type="checkbox" id="xidl-retweet"> 跳过转推</label>
           <label title="同时下载视频和 GIF（mp4，体积大）。需要接口模式"><input type="checkbox" id="xidl-video"> 视频/GIF</label>
         </div>
-        <label class="xidl-chk" title="一次只下一张，求稳、不易被限流；速度比并发慢">
-          <input type="checkbox" id="xidl-serial"> 串行下载（并发=1）
-        </label>
+        <div class="xidl-row2">
+          <label class="xidl-chk" title="一次只下一张，求稳、不易被限流；速度比并发慢">
+            <input type="checkbox" id="xidl-serial"> 串行（并发=1）
+          </label>
+          <label class="xidl-chk" title="队列里的图同时开下，内部最多同时 32 个。最快，但容易被限流、失败率也高">
+            <input type="checkbox" id="xidl-unlimited"> 不限并发
+          </label>
+        </div>
         <div class="xidl-row2">
           <label title="读取 X 的接口响应：多图推文取全、有发布时间、尺寸直接可用。关掉则只用页面元素"><input type="checkbox" id="xidl-api"> 接口模式</label>
           <label title="与采集器共用作者黑/白名单（popup 里设置，右键菜单加的名单也生效）"><input type="checkbox" id="xidl-share"> 共用采集器名单</label>
@@ -493,6 +499,8 @@
     maxper: panel.querySelector("#xidl-maxper"),
     conc: panel.querySelector("#xidl-conc"),
     serial: panel.querySelector("#xidl-serial"),
+    unlimited: panel.querySelector("#xidl-unlimited"),
+    speed: panel.querySelector("#xidl-speed"),
     save: panel.querySelector("#xidl-save"),
     clearhist: panel.querySelector("#xidl-clearhist"),
     expIndex: panel.querySelector("#xidl-exp-index"),
@@ -505,6 +513,24 @@
   let localFound = 0;
   function bumpLocal() { localFound++; ui.badge.textContent = localFound; }
 
+  // ---------- 实时速度（用两次状态快照的差值算，不用额外请求）----------
+  let spSample = null;
+  function updateSpeed(st) {
+    if (!ui.speed) return;
+    const now = Date.now();
+    const bytes = Number(st.bytes || 0), done = Number(st.done || 0);
+    if (!spSample) { spSample = { t: now, bytes, done }; return; }
+    const dt = (now - spSample.t) / 1000;
+    if (dt < 1) return;                       // 至少间隔 1 秒再算，避免抖动
+    const dB = bytes - spSample.bytes, dN = done - spSample.done;
+    spSample = { t: now, bytes, done };
+    if (dB < 0 || dN < 0) { ui.speed.textContent = ""; return; }   // 计数被重置
+    if (!bytes && !done) { ui.speed.textContent = ""; return; }
+    const rate = dB > 0 ? L.humanBytes(Math.round(dB / dt)) + "/s" : "—";
+    const ppm = dN > 0 ? ` · ${Math.round((dN * 60) / dt)} 张/分` : "";
+    ui.speed.textContent = rate + ppm;
+  }
+
   function applyState(s) {
     if (!s) return;
     bgState = s;
@@ -514,6 +540,7 @@
     ui.failed.textContent = st.failed || 0;
     ui.queued.textContent = s.queued || 0;
     ui.size.textContent = "已下载 " + L.humanBytes(st.bytes || 0);
+    updateSpeed(st);
     // 分母 = 已完成 + 排队中 + 下载中 + 失败（队列/进行中都只在顶层，不在 stats 里）
     const total = (st.done || 0) + (st.failed || 0) + (s.queued || 0) + (s.inflight || 0);
     const pct = total > 0 ? Math.round(((st.done || 0) / total) * 100) : 0;
@@ -534,7 +561,9 @@
     if (document.activeElement !== ui.maxper) ui.maxper.value = cfg.maxPerTweet || "";
     if (document.activeElement !== ui.conc) ui.conc.value = cfg.concurrency || 2;
     ui.serial.checked = cfg.serialMode === true;
-    ui.conc.disabled = cfg.serialMode === true;   // 串行时并发数无意义，置灰
+    ui.unlimited.checked = cfg.unlimitedConcurrency === true;
+    // 串行 / 不限 都会接管并发数，两种模式下并发输入无意义
+    ui.conc.disabled = cfg.serialMode === true || cfg.unlimitedConcurrency === true;
     if (ui.folderMode && document.activeElement !== ui.folderMode) {
       ui.folderMode.value = cfg.folderMode || (cfg.archiveByMonth ? "month" : "user");
     }
@@ -592,6 +621,18 @@
   ui.open.addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "xidl:openFolder" }, () => void chrome.runtime.lastError);
   });
+  // 串行 / 不限并发互斥，勾一个就取消另一个并立刻生效（不用点保存）
+  ui.serial.addEventListener("change", (e) => {
+    if (e.target.checked) ui.unlimited.checked = false;
+    ui.conc.disabled = ui.serial.checked || ui.unlimited.checked;
+    send({ type: "xidl:setSettings", patch: { serialMode: ui.serial.checked, unlimitedConcurrency: ui.unlimited.checked } });
+  });
+  ui.unlimited.addEventListener("change", (e) => {
+    if (e.target.checked) ui.serial.checked = false;
+    ui.conc.disabled = ui.serial.checked || ui.unlimited.checked;
+    send({ type: "xidl:setSettings", patch: { serialMode: ui.serial.checked, unlimitedConcurrency: ui.unlimited.checked } });
+  });
+
   ui.save.addEventListener("click", () => {
     const patch = {
       rootFolder: ui.root.value.trim() || "X图片",
@@ -611,6 +652,7 @@
       maxPerTweet: Number(ui.maxper.value) || 0,
       concurrency: Math.max(1, Math.min(8, Number(ui.conc.value) || 2)),
       serialMode: ui.serial.checked,
+      unlimitedConcurrency: ui.unlimited.checked,
     };
     send({ type: "xidl:setSettings", patch });
     ui.tip.textContent = "已保存";

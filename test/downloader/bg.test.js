@@ -542,6 +542,42 @@ const fakeFetch = (sizes) => async (url) => {
     assert.strictEqual(env.calls.download.length, 2, "关掉串行后立即并行");
   });
 
+  await t("不限并发：队列全开（内部封顶 32）", async () => {
+    const env = await makeEnv(makeShared());
+    await env.send({ type: "xidl:setSettings", patch: { unlimitedConcurrency: true, serialMode: false, concurrency: 2 } });
+    const ids = Array.from({ length: 40 }, (_, i) => "U" + i);
+    await env.send({ type: "xidl:enqueue", items: ids.map(env.item) });
+    await sleep(80);
+    assert.strictEqual(env.calls.download.length, 32, "不限并发：同时启动 32 个（内部上限）");
+    const s = await env.state();
+    assert.strictEqual(s.queued, 8, "剩余 8 个仍在队列");
+  });
+
+  await t("不限并发：10 张时全部同时开始", async () => {
+    const env = await makeEnv(makeShared());
+    await env.send({ type: "xidl:setSettings", patch: { unlimitedConcurrency: true, serialMode: false } });
+    await env.send({ type: "xidl:enqueue", items: Array.from({ length: 10 }, (_, i) => "V" + i).map(env.item) });
+    await sleep(60);
+    assert.strictEqual(env.calls.download.length, 10, "10 张全部同时开始");
+  });
+
+  await t("串行优先于不限并发：两个都勾也只下 1 张", async () => {
+    const env = await makeEnv(makeShared());
+    await env.send({ type: "xidl:setSettings", patch: { serialMode: true, unlimitedConcurrency: true } });
+    await env.send({ type: "xidl:enqueue", items: ["W1", "W2", "W3"].map(env.item) });
+    await sleep(50);
+    assert.strictEqual(env.calls.download.length, 1, "串行优先：只下 1 张");
+  });
+
+  await t("关掉不限并发后回到自定义并发数", async () => {
+    const env = await makeEnv(makeShared());
+    const r1 = await env.send({ type: "xidl:setSettings", patch: { unlimitedConcurrency: true } });
+    assert.strictEqual(r1.state.settings.unlimitedConcurrency, true);
+    const r2 = await env.send({ type: "xidl:setSettings", patch: { unlimitedConcurrency: false, concurrency: 2 } });
+    assert.strictEqual(r2.state.settings.unlimitedConcurrency, false);
+    assert.strictEqual(r2.state.settings.concurrency, 2);
+  });
+
   console.log(`\nbg: ${n} 项通过${process.exitCode ? "，有失败" : ""}`);
   process.exit(process.exitCode || 0);
 })();

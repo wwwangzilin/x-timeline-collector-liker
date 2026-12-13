@@ -4,7 +4,7 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const BOOL = ['enabled', 'useApi', 'shareAuthorLists', 'skipRetweets', 'downloadVideos', 'saveSidecar', 'silentUi', 'dedupeSimilar', 'serialMode'];
+  const BOOL = ['enabled', 'useApi', 'shareAuthorLists', 'skipRetweets', 'downloadVideos', 'saveSidecar', 'silentUi', 'dedupeSimilar', 'serialMode', 'unlimitedConcurrency'];
   const TEXT = ['rootFolder', 'filenameTemplate', 'includeKeywords', 'excludeKeywords', 'shapeMode', 'folderMode', 'activeHours'];
   const NUM = ['concurrency', 'minDimension', 'maxAgeDays', 'maxPerTweet', 'archiveStopKnown', 'minLikes', 'minRetweets', 'minViews', 'similarDistance', 'ratePerMinute'];
 

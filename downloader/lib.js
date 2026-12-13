@@ -380,6 +380,7 @@
   const SETTINGS_SCHEMA = {
     concurrency:    { t: "int", min: 1, max: 8 },
     serialMode:     { t: "bool" },   // 串行：一次只下一张（并发=1）
+    unlimitedConcurrency: { t: "bool" },  // 不限并发：队列里的图同时开下（内部上限 32 防雪崩）
     maxRetries:     { t: "int", min: 0, max: 10 },
     retryDelayMs:   { t: "int", min: 100, max: 60000 },
     failBreaker:    { t: "int", min: 0, max: 100 },

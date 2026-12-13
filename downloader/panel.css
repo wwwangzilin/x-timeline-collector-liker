@@ -85,6 +85,7 @@
   background: #0b1a28; border: 1px solid #2c4a66; border-radius: 6px; color: #e6eef6; font-size: 12px;
 }
 #__xidl-panel .xidl-tpl-tip { font-size: 10.5px; color: #7b93a9; margin-top: 3px; line-height: 1.4; }
+#__xidl-panel .xidl-speed { font-size: 10.5px; color: #7fb0dc; margin: -2px 0 8px; min-height: 13px; }
 #__xidl-panel .xidl-tip { margin-top: 7px; font-size: 11px; color: #7fb0dc; min-height: 14px; }
 #__xidl-panel .xidl-status { margin: 2px 0 6px; font-size: 11px; color: #f2c56b; line-height: 1.4; }
 #__xidl-panel .xidl-status:empty { display: none; }
