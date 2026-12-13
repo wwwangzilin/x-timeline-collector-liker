@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X Timeline Collector, Liker & Image Downloader",
-  "version": "5.0.2",
+  "version": "5.0.3",
   "minimum_chrome_version": "111",
   "description": "X (Twitter) 时间线收集器 + 自动点赞 + 原图下载器：采集帖子链接与元数据、过滤/打标签/条件点赞/定时导出；读取接口数据按 用户名/推文ID 归档保存原图（多图、整号归档、并发队列、失败重试与熔断、下载索引 CSV）。两个功能共用作者黑白名单与同一个 popup。",
   "permissions": [

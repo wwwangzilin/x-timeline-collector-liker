@@ -91,3 +91,9 @@
 #__xidl-panel .xidl-status:empty { display: none; }
 #__xidl-panel.xidl-collapsed .xidl-body { display: none; }
 @media (prefers-reduced-motion: reduce) { #__xidl-panel * { transition: none !important; } }
+
+/* 整号归档进行中：按钮变红，一眼看出「点这里停止」 */
+#__xidl-panel #xidl-archive.xidl-running {
+  background: #6b1f27; border-color: #f4212e; color: #ffd9dc; font-weight: 600;
+}
+#__xidl-panel #xidl-archive.xidl-running:hover { background: #8a2831; }

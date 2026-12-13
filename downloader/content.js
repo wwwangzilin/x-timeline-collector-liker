@@ -302,7 +302,10 @@
     autoScrollTimer = null;
     scrollRun = null;
     if (window.__xScrollOwner === "downloader") window.__xScrollOwner = null;
-    if (ui && ui.archive) ui.archive.textContent = "整号归档";
+    if (ui && ui.archive) {
+      ui.archive.textContent = "整号归档";
+      ui.archive.classList.remove("xidl-running");
+    }
   }
   function scheduleTick() {
     autoScrollTimer = setTimeout(tick, 900 + Math.random() * 900);   // 随机间隔，别太像机器
@@ -588,15 +591,22 @@
   });
   ui.scrollToggle.addEventListener("change", (e) => {
     if (e.target.checked) { if (!startAutoScroll()) e.target.checked = false; }
-    else stopAutoScroll();
+    else {
+      const wasArchive = !!(scrollRun && scrollRun.archive);
+      stopAutoScroll();
+      if (wasArchive) setStatus("已停止归档（取消勾选「自动滚动」）");
+    }
   });
   function startArchive() {
     if (!enabled) return { ok: false, msg: "请先勾选「启用」" };
     if (!profilePageOk()) return { ok: false, msg: "请先打开账号主页/媒体页、书签、列表或搜索结果页" };
     if (!startAutoScroll({ archive: true })) return { ok: false, msg: "采集器的自动滚动正在运行，请先在 popup 里关闭它" };
     ui.scrollToggle.checked = true;
-    ui.archive.textContent = "停止归档";
-    const msg = isProfileMediaPage() && !apiActive() ? "归档中…（接口数据未就绪时，媒体页网格里多图推文只能拿到第一张）" : "归档中…";
+    ui.archive.textContent = "■ 停止归档";
+    ui.archive.classList.add("xidl-running");
+    const msg = isProfileMediaPage() && !apiActive()
+      ? "归档中… 点「■ 停止归档」或取消「自动滚动」可随时结束（接口数据未就绪时，媒体页网格里多图推文只能拿到第一张）"
+      : "归档中… 点「■ 停止归档」或取消「自动滚动」可随时结束";
     setStatus(msg);
     return { ok: true, msg };
   }
