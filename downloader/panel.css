@@ -1,0 +1,92 @@
+/* 与弹窗同一套"氰版蓝图"：深普鲁士蓝底，进度条是一格一格的底片印样。
+   底色固定为深蓝，放在 X 的浅色/深色/暗黑主题上都清楚。 */
+#__xidl-panel {
+  position: fixed; right: 16px; bottom: 16px; width: 280px;
+  z-index: 2147483000; background: #102335; color: #e6eef6;
+  border: 1px solid #2c4a66; border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(8, 20, 33, .5);
+  font: 13px/1.5 "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none; overflow: hidden; max-height: 92vh;
+}
+#__xidl-panel * { box-sizing: border-box; }
+#__xidl-panel :focus-visible { outline: 2px solid #7fb0dc; outline-offset: 2px; }
+#__xidl-panel .xidl-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px; background: #163450; border-bottom: 1px solid #2c4a66;
+}
+#__xidl-panel .xidl-title { font-weight: 700; font-size: 13px; }
+#__xidl-panel .xidl-badge {
+  margin-left: auto; background: #7fb0dc; color: #0b1c2b;
+  font-size: 11px; font-weight: 700; border-radius: 999px;
+  padding: 1px 8px; min-width: 22px; text-align: center;
+}
+#__xidl-panel .xidl-min {
+  background: none; border: none; color: #8fa6bb;
+  font-size: 15px; cursor: pointer; padding: 0 2px; line-height: 1;
+}
+#__xidl-panel .xidl-min:hover { color: #e6eef6; }
+#__xidl-panel .xidl-body { padding: 10px 12px 12px; overflow-y: auto; max-height: calc(92vh - 40px); }
+#__xidl-panel .xidl-row { display: flex; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+#__xidl-panel .xidl-row2 { display: flex; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+#__xidl-panel label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12px; }
+#__xidl-panel input[type=checkbox] { accent-color: #7fb0dc; cursor: pointer; margin: 0; }
+#__xidl-panel .xidl-stat {
+  display: flex; justify-content: space-between; font-size: 11.5px;
+  color: #8fa6bb; margin: 8px 0 6px;
+}
+#__xidl-panel .xidl-stat b { color: #e6eef6; font-weight: 700; }
+
+/* 底片印样进度条：用遮罩把整条切成一格一格，JS 仍然只改填充宽度 */
+#__xidl-panel .xidl-bar {
+  height: 10px; background: #1d3b57; border-radius: 2px; overflow: hidden; margin-bottom: 6px;
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px);
+  mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px);
+}
+#__xidl-panel .xidl-bar i {
+  display: block; height: 100%; width: 0; background: #7fb0dc; transition: width .3s ease;
+}
+#__xidl-panel .xidl-size { font-size: 11px; color: #8fa6bb; margin-bottom: 8px; }
+#__xidl-panel .xidl-actions, #__xidl-panel .xidl-actions2 { display: flex; gap: 6px; margin-bottom: 6px; }
+#__xidl-panel button:not(.xidl-min) {
+  flex: 1; padding: 6px 4px; border-radius: 8px; border: 1px solid #3a5b79;
+  background: transparent; color: #e6eef6; cursor: pointer; font-size: 12px;
+  font-family: inherit; transition: background .15s;
+}
+#__xidl-panel button:not(.xidl-min):hover { background: #1b3a56; }
+#__xidl-panel #xidl-archive { background: #7fb0dc; border-color: #7fb0dc; color: #0b1c2b; font-weight: 700; }
+#__xidl-panel #xidl-archive:hover { background: #99c3e8; }
+#__xidl-panel button.xidl-paused { background: #c0392b; border-color: #c0392b; font-weight: 700; }
+#__xidl-panel details.xidl-adv { margin-top: 8px; border-top: 1px solid #2c4a66; padding-top: 8px; }
+#__xidl-panel summary {
+  cursor: pointer; font-size: 12px; color: #8fa6bb; list-style: none; padding: 2px 0;
+}
+#__xidl-panel summary::-webkit-details-marker { display: none; }
+#__xidl-panel summary::before { content: "▸ "; }
+#__xidl-panel details[open] summary::before { content: "▾ "; }
+#__xidl-panel summary:hover { color: #e6eef6; }
+#__xidl-panel .xidl-fld { display: block; font-size: 11.5px; color: #8fa6bb; margin: 8px 0 0; }
+#__xidl-panel .xidl-fld input {
+  display: block; width: 100%; margin-top: 3px; padding: 5px 7px;
+  background: #0b1a28; border: 1px solid #2c4a66; border-radius: 6px;
+  color: #e6eef6; font-size: 12px; font-family: ui-monospace, Consolas, monospace;
+}
+#__xidl-panel .xidl-fld input:focus { outline: none; border-color: #7fb0dc; }
+/* 下拉框与 input 同款外观（文件夹结构等） */
+#__xidl-panel .xidl-fld select {
+  display: block; width: 100%; margin-top: 3px; padding: 5px 7px;
+  background: #0b1a28; border: 1px solid #2c4a66; border-radius: 6px;
+  color: #e6eef6; font-size: 12px; cursor: pointer; font-family: inherit;
+}
+#__xidl-panel .xidl-fld select:focus { outline: none; border-color: #7fb0dc; }
+#__xidl-panel .xidl-num { flex: 1; font-size: 11.5px; color: #8fa6bb; display: block; }
+#__xidl-panel .xidl-num input {
+  width: 100%; margin-top: 3px; padding: 4px 6px;
+  background: #0b1a28; border: 1px solid #2c4a66; border-radius: 6px; color: #e6eef6; font-size: 12px;
+}
+#__xidl-panel .xidl-tpl-tip { font-size: 10.5px; color: #7b93a9; margin-top: 3px; line-height: 1.4; }
+#__xidl-panel .xidl-tip { margin-top: 7px; font-size: 11px; color: #7fb0dc; min-height: 14px; }
+#__xidl-panel .xidl-status { margin: 2px 0 6px; font-size: 11px; color: #f2c56b; line-height: 1.4; }
+#__xidl-panel .xidl-status:empty { display: none; }
+#__xidl-panel.xidl-collapsed .xidl-body { display: none; }
+@media (prefers-reduced-motion: reduce) { #__xidl-panel * { transition: none !important; } }

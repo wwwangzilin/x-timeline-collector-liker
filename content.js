@@ -34,6 +34,8 @@
     likeHourlyLimit: 0,
     collectMode: 'timeline',
     mediaOnly: false,
+    followOnManualLike: false,
+    followDailyLimit: 30,
   };
 
   let config = { ...DEFAULT_CONFIG };
@@ -524,6 +526,12 @@
 
   function startAutoScroll() {
     if (scrollTimer) return;
+    // 图片下载器也有自动滚动（整号归档）；同一扩展的内容脚本共用隔离世界，用 window 标志互斥，避免两边同时滚。
+    if (window.__xScrollOwner && window.__xScrollOwner !== 'collector') {
+      log('info', '图片下载器正在自动滚动，采集器的自动滚动先不启动');
+      return;
+    }
+    window.__xScrollOwner = 'collector';
     scrollCount = 0;
     scrollStartTime = Date.now();
     scrollTimer = setInterval(() => {
@@ -547,6 +555,7 @@
       clearInterval(scrollTimer);
       scrollTimer = null;
     }
+    if (window.__xScrollOwner === 'collector') window.__xScrollOwner = null;
   }
 
   function startHealthCheck() {
@@ -568,8 +577,176 @@
     }, 30000);
   }
 
+  // ========== 手动点赞时顺便关注作者 ==========
+  // 只响应"真人操作"：event.isTrusted 为 true（鼠标点爱心，或键盘 L）。采集器自己的自动点赞是脚本 .click()，
+  // isTrusted 为 false，所以不会触发——自动点赞顺带关注风控风险高，这里刻意不做。
+  // 做法：点赞确认成功后，打开这条推文的"…"菜单，找到"关注 @作者"点一下；菜单里是"取消关注"说明已关注，什么都不做。
+  let dailyFollows = 0;
+  const followedThisPage = new Set();
+  let followBusy = false;
+
+  function loadDailyFollows() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get({ dailyFollowCount: { date: '', count: 0 } }, (data) => {
+        const rec = data.dailyFollowCount || { date: '', count: 0 };
+        dailyFollows = rec.date === new Date().toDateString() ? (rec.count || 0) : 0;
+        resolve(dailyFollows);
+      });
+    });
+  }
+
+  function incrementDailyFollows() {
+    dailyFollows++;
+    chrome.storage.local.set({ dailyFollowCount: { date: new Date().toDateString(), count: dailyFollows } });
+  }
+
+  function waitFor(fn, timeoutMs) {
+    return new Promise((resolve) => {
+      const t0 = Date.now();
+      (function tick() {
+        const v = fn();
+        if (v) return resolve(v);
+        if (Date.now() - t0 > timeoutMs) return resolve(null);
+        setTimeout(tick, 60);
+      })();
+    });
+  }
+
+  function closeMenu(menu, caret) {
+    try {
+      const ev = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+      (menu || document).dispatchEvent(new KeyboardEvent('keydown', ev));
+    } catch (e) { /* ignore */ }
+    setTimeout(() => { if (menu && menu.isConnected && caret && caret.isConnected) caret.click(); }, 350);
+  }
+
+  async function followAuthorOf(article) {
+    const handle = extractAuthor(article);
+    if (!handle) return;
+    const key = handle.toLowerCase();
+    if (followedThisPage.has(key)) return;
+    if (config.followDailyLimit > 0 && dailyFollows >= config.followDailyLimit) {
+      log('follow_limit', `达到每日关注上限（${config.followDailyLimit}），不再关注 @${handle}`);
+      return;
+    }
+    const caret = article.querySelector('[data-testid="caret"]');
+    if (!caret) { log('follow_skip', `@${handle}：找不到推文菜单，没关注`); return; }
+
+    caret.click();
+    const menu = await waitFor(() => document.querySelector('[data-testid="Dropdown"], [role="menu"]'), 2000);
+    if (!menu) { log('follow_skip', `@${handle}：菜单没有打开，没关注`); return; }
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+    const pick = window.XFollow.pickFollowMenuItem(items.map((el) => el.textContent), handle);
+
+    if (pick.state !== 'follow') {
+      followedThisPage.add(key);
+      closeMenu(menu, caret);
+      log('follow_skip', pick.state === 'following' ? `@${handle} 已经关注了` : `@${handle}：菜单里没有关注项（可能是自己的推文）`);
+      return;
+    }
+    await sleep(150 + Math.random() * 350);
+    items[pick.index].click();
+    followedThisPage.add(key);
+    incrementDailyFollows();
+    log('follow', `点赞后顺便关注 @${handle}（今日第 ${dailyFollows} 个）`);
+  }
+
+  async function afterUserLike(article) {
+    if (followBusy) return;
+    if (!article || !article.isConnected || !article.querySelector('[data-testid="unlike"]')) return;   // 没点成功，或是取消点赞
+    followBusy = true;
+    try {
+      await sleep(800 + Math.random() * 1200);
+      if (article.isConnected && config.followOnManualLike) await followAuthorOf(article);
+    } catch (e) {
+      log('error', `点赞后关注失败: ${e.message}`);
+    } finally {
+      followBusy = false;
+    }
+  }
+
+  function onUserLikeIntent(e) {
+    if (!config.followOnManualLike || !e.isTrusted) return;
+    let article = null;
+    if (e.type === 'click') {
+      const btn = e.target && e.target.closest ? e.target.closest('[data-testid="like"]') : null;
+      article = btn ? btn.closest('article') : null;
+    } else {                                    // keydown：X 的快捷键 L 对当前聚焦的推文点赞
+      if ((e.key !== 'l' && e.key !== 'L') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      const a = document.activeElement;
+      article = a && a.closest ? a.closest('article') : null;
+    }
+    if (!article || !article.querySelector('[data-testid="like"]')) return;     // 点之前就是"已点赞"，这次是取消
+    setTimeout(() => afterUserLike(article), 500);
+  }
+
+  document.addEventListener('click', onUserLikeIntent, true);
+  document.addEventListener('keydown', onUserLikeIntent, true);
+  // 在弹窗里改了设置，不用刷新页面就生效
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === 'sync' && changes.config) loadConfig(); });
+
+  // ========== 自检诊断 ==========
+  // 只读检查页面结构（作者/链接/时间/互动按钮/菜单按钮），哪项读不到就是 X 改了结构。deep=true 时还会真的打开一次推文菜单。
+  async function runDiagnose(deep) {
+    const checks = [];
+    const add = (id, label, status, detail) => checks.push({ id, label, status, detail });
+    const pageType = detectPageType();
+    add('page', '页面类型', 'ok', `${pageType}（${location.hostname}）`);
+
+    const articles = Array.from(document.querySelectorAll('article')).slice(0, 8);
+    if (!articles.length) {
+      add('articles', '推文容器 <article>', 'warn', '当前页面没有推文：请在时间线、账号主页或推文详情页再测；如果这里确实有推文，说明 X 改了页面结构');
+      return checks;
+    }
+    add('articles', '推文容器 <article>', 'ok', `找到 ${articles.length} 条（最多检查 8 条）`);
+
+    const rate = (id, label, pred, hint, soft) => {
+      const n = articles.filter(pred).length;
+      if (n === 0) add(id, label, soft ? 'warn' : 'fail', hint);
+      else if (n < articles.length / 2) add(id, label, 'warn', `只有 ${n}/${articles.length} 条能读到。${hint}`);
+      else add(id, label, 'ok', `${n}/${articles.length} 条`);
+    };
+    rate('author', '作者名', (a) => !!extractAuthor(a), '读不到作者：采集、黑白名单、下载文件夹都会失效');
+    rate('statusId', '推文链接 / ID', (a) => !!extractStatusId(a), '读不到推文链接：采集去重、链接导出、下载文件名都会失效');
+    rate('time', '发布时间 <time>', (a) => !!a.querySelector('time[datetime]'), '读不到发布时间：采集会拿当前时间代替，「最多天数」也不准');
+    rate('text', '正文', (a) => !!a.querySelector('[data-testid="tweetText"]'), '一条正文都读不到：关键词和正则过滤会失效（纯图片推文本来就没有正文）', true);
+    rate('actions', '点赞 / 转发 / 回复按钮', (a) => !!(a.querySelector('[data-testid="like"],[data-testid="unlike"]') && a.querySelector('[data-testid="reply"]') && a.querySelector('[data-testid="retweet"],[data-testid="unretweet"]')),
+      '找不到这些按钮：互动量筛选和自动点赞会失效');
+    rate('caret', '推文「…」菜单按钮', (a) => !!a.querySelector('[data-testid="caret"]'), '找不到菜单按钮：「点赞后顺便关注」会失效', !config.followOnManualLike);
+
+    if (deep) {
+      const target = articles.find((a) => a.querySelector('[data-testid="caret"]'));
+      if (!target) {
+        add('menu', '作者菜单（深度）', 'warn', '没有可点的「…」按钮，跳过');
+      } else {
+        const caret = target.querySelector('[data-testid="caret"]');
+        const handle = extractAuthor(target);
+        caret.click();
+        const menu = await waitFor(() => document.querySelector('[data-testid="Dropdown"], [role="menu"]'), 2000);
+        if (!menu) {
+          add('menu', '作者菜单（深度）', 'fail', '点「…」后没有出现菜单：「点赞后顺便关注」会失效');
+        } else {
+          const texts = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent);
+          const pick = window.XFollow ? window.XFollow.pickFollowMenuItem(texts, handle) : { state: 'none' };
+          closeMenu(menu, caret);
+          if (!texts.length) add('menu', '作者菜单（深度）', 'fail', '菜单打开了，但里面没有 role=menuitem 的条目：X 可能改了菜单结构');
+          else if (pick.state === 'none') add('menu', '作者菜单（深度）', 'warn', `菜单有 ${texts.length} 项，但没找到「关注 @作者」：这条可能是你自己的推文，换一条别人的再测；也可能是 X 改了菜单文字`);
+          else add('menu', '作者菜单（深度）', 'ok', `菜单有 ${texts.length} 项，能识别「${pick.state === 'follow' ? '关注' : '取消关注（已关注）'}」项`);
+        }
+      }
+    }
+    return checks;
+  }
+
   // ========== 快捷键触发采集 ==========
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'DIAGNOSE') {
+      runDiagnose(!!msg.deep).then((checks) => sendResponse({ ok: true, checks, pageType: detectPageType(), path: location.pathname }))
+        .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+      return true;      // 异步响应
+    }
     if (msg.type === 'TRIGGER_COLLECT') {
       document.querySelectorAll('article').forEach((article) => scanNode(article));
       sendResponse({ ok: true });
@@ -580,6 +757,7 @@
   async function init() {
     await loadConfig();
     await loadDailyLikes();
+    await loadDailyFollows();
 
     document.querySelectorAll('article').forEach((article) => scanNode(article));
 

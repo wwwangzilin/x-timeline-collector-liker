@@ -15,16 +15,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run tests
+        run: npm test
+
       - name: Prepare dist
         run: |
           mkdir -p dist
-          cp manifest.json dist/
-          cp background.js dist/
-          cp db.js dist/
-          cp content.js dist/
-          cp popup.html dist/
-          cp popup.js dist/
-          cp README.md dist/
+          cp manifest.json background.js config.js db.js follow.js diagnose.js content.js popup.html popup.css popup.js popup-downloader.js popup-diagnose.js popup-tools.js README.md LICENSE dist/
+          cp -r downloader icons dist/
 
       - name: Package zip
         run: |
@@ -35,11 +38,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: "X Timeline Collector ${{ github.ref_name }}"
+          name: "X Timeline Collector, Liker & Image Downloader ${{ github.ref_name }}"
           body: |
-            ## 变更说明
-            - 自动发布由 GitHub Actions 生成
-            - 安装方式：解压 zip 后在 Edge 加载解压缩扩展
+            ## X 时间线收集器 / 自动点赞 / 原图下载器（合并版）
+            - 一个扩展同时提供：帖子链接与元数据采集、条件点赞、原图下载（多图 / 整号归档 / 下载索引）
+            - 安装：解压 zip → 打开 `chrome://extensions` 或 `edge://extensions` → 开发者模式 → 加载已解压的扩展程序
+            - 需要 Chrome / Edge 111 及以上
+            - 详细说明见 README
           files: |
             x-timeline-collector-${{ github.ref_name }}.zip
         env:

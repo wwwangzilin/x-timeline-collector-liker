@@ -17,6 +17,8 @@ const DEFAULT_CONFIG = {
   timeWindowHours: 0,
   likeCondition: 'all',
   likeDailyLimit: 0,
+  followOnManualLike: false,
+  followDailyLimit: 30,
   webhookEnabled: false,
   webhookUrl: '',
   autoExportEnabled: false,
@@ -44,9 +46,9 @@ const DEFAULT_CONFIG = {
   notifyKeywordHit: false,
 };
 
-const booleanFields = ['autoCollect', 'autoLike', 'skipAds', 'autoScroll', 'webhookEnabled', 'autoExportEnabled', 'exportUnseenOnly', 'regexEnabled', 'activeHoursEnabled', 'notifyEnabled', 'notifyWhitelistHit', 'notifyKeywordHit', 'cleanEnabled', 'mediaOnly'];
+const booleanFields = ['autoCollect', 'autoLike', 'skipAds', 'autoScroll', 'webhookEnabled', 'autoExportEnabled', 'exportUnseenOnly', 'regexEnabled', 'activeHoursEnabled', 'notifyEnabled', 'notifyWhitelistHit', 'notifyKeywordHit', 'cleanEnabled', 'mediaOnly', 'followOnManualLike'];
 const textFields = ['authorWhitelist', 'authorBlacklist', 'keywordInclude', 'keywordExclude', 'webhookUrl', 'regexInclude', 'regexExclude', 'tagRules'];
-const numberFields = ['scrollInterval', 'maxScrolls', 'likeDailyLimit', 'likeHourlyLimit', 'minLikes', 'minRetweets', 'minReplies', 'timeWindowHours', 'sampleEvery', 'cleanDays'];
+const numberFields = ['scrollInterval', 'maxScrolls', 'likeDailyLimit', 'likeHourlyLimit', 'followDailyLimit', 'minLikes', 'minRetweets', 'minReplies', 'timeWindowHours', 'sampleEvery', 'cleanDays'];
 const selectFields = ['likeCondition', 'autoExportFormat', 'collectMode'];
 const timeFields = ['autoExportHour', 'activeHoursStart', 'activeHoursEnd'];
 

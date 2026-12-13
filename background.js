@@ -1,5 +1,5 @@
-// background.js - Service Worker 主入口（业务逻辑层）
-// v3.2.0：在 v3.1 基础上增加自动清理、分时段判断、通知提醒、快捷键命令、备份恢复
+// background.js - Service Worker 主入口（采集器业务逻辑 + 引入图片下载器后台）
+// v4.0.0：与图片下载器合并为一个扩展；配置抽到 config.js；只处理自己的消息，不抢下载器的回复
 
 import {
   openDB,
@@ -15,52 +15,9 @@ import {
   dbClearAll,
   dbDeleteByIds,
 } from './db.js';
-
-const DEFAULT_CONFIG = {
-  autoCollect: true,
-  autoLike: false,
-  skipAds: true,
-  autoScroll: false,
-  scrollInterval: 2000,
-  maxScrolls: 50,
-  scrollMaxMinutes: 10,
-  authorWhitelist: '',
-  authorBlacklist: '',
-  keywordInclude: '',
-  keywordExclude: '',
-  minLikes: 0,
-  minRetweets: 0,
-  minReplies: 0,
-  timeWindowHours: 0,
-  likeCondition: 'all',
-  likeDailyLimit: 0,
-  webhookEnabled: false,
-  webhookUrl: '',
-  autoExportEnabled: false,
-  autoExportHour: '09:00',
-  autoExportFormat: 'json',
-  exportUnseenOnly: true,
-  regexEnabled: false,
-  regexInclude: '',
-  regexExclude: '',
-  sampleEvery: 0,
-  tagRules: '',
-  healthCheckEnabled: true,
-  currentProfile: 'default',
-  profiles: {},
-  // v3.2 新增
-  cleanEnabled: false,
-  cleanDays: 30,
-  activeHoursEnabled: false,
-  activeHoursStart: '09:00',
-  activeHoursEnd: '23:00',
-  likeHourlyLimit: 0,
-  collectMode: 'timeline',
-  mediaOnly: false,
-  notifyEnabled: false,
-  notifyWhitelistHit: true,
-  notifyKeywordHit: false,
-};
+import { DEFAULT_CONFIG, getConfig, saveConfigPatch } from './config.js';
+// 图片下载器后台（同一个 service worker 里运行，自己注册 xidl:* 消息）
+import './downloader/bg.js';
 
 let todayCount = 0;
 let todayStr = '';
@@ -104,28 +61,6 @@ function updateBadge() {
     chrome.action.setBadgeText({ text });
     chrome.action.setBadgeBackgroundColor({ color: '#1d9bf0' });
   }
-}
-
-async function getConfig() {
-  const data = await chrome.storage.sync.get({ config: DEFAULT_CONFIG });
-  const config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
-
-  const profileName = config.currentProfile || 'default';
-  const profiles = config.profiles || {};
-  if (profileName !== 'default' && profiles[profileName]) {
-    const profileConfig = profiles[profileName];
-    delete profileConfig.profiles;
-    delete profileConfig.currentProfile;
-    return { ...config, ...profileConfig, profiles: config.profiles, currentProfile: config.currentProfile };
-  }
-  return config;
-}
-
-async function saveConfigPatch(patch) {
-  const data = await chrome.storage.sync.get({ config: DEFAULT_CONFIG });
-  const config = { ...DEFAULT_CONFIG, ...(data.config || {}), ...patch };
-  await chrome.storage.sync.set({ config });
-  return config;
 }
 
 // ==================== 活跃时段判断 ====================
@@ -184,7 +119,7 @@ async function maybeNotify(item) {
 
   chrome.notifications.create(`tweet-${item.id}`, {
     type: 'basic',
-    iconUrl: 'icon.png',
+    iconUrl: 'icons/icon128.png',
     title: `@${item.author || 'unknown'} 发布了新帖`,
     message: (item.text || '').slice(0, 120) || '点击查看帖子详情',
     priority: 2,
@@ -295,7 +230,17 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 
 // ==================== 消息路由 ====================
+// 只处理采集器自己的消息。其它消息（如下载器的 xidl:*）必须直接放行，
+// 否则这里回一个"未知类型"会抢在下载器之前把响应通道占掉。
+const COLLECTOR_MESSAGES = new Set([
+  'DB_ADD_TWEET', 'DB_ADD_TWEETS_BATCH', 'GET_COUNT', 'GET_TWEETS', 'SEARCH_TWEETS',
+  'GET_TWEETS_BY_TAG', 'GET_TWEETS_BY_AUTHOR', 'MARK_EXPORTED', 'MARK_ALL_EXPORTED', 'CLEAR_ALL',
+  'CLEANUP_NOW', 'BACKUP_DATA', 'RESTORE_DATA', 'ADD_LOG', 'HEALTH_STATUS', 'GET_HEALTH',
+  'GET_CONFIG', 'SAVE_CONFIG', 'SAVE_PROFILE', 'SWITCH_PROFILE', 'DELETE_PROFILE', 'EXPORT_NOW',
+]);
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !COLLECTOR_MESSAGES.has(msg.type)) return false;
   (async () => {
     if (msg.type === 'DB_ADD_TWEET') {
       const item = msg.item;
@@ -380,7 +325,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'BACKUP_DATA') {
       const all = await dbGetAllTweets(1000000, 0);
       const backup = {
-        version: '3.2.0',
+        version: chrome.runtime.getManifest().version,
         exportedAt: Date.now(),
         count: all.length,
         tweets: all,
@@ -478,7 +423,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     sendResponse({ ok: false, reason: 'unknown message type' });
-  })();
+  })().catch((e) => {
+    console.error('[XCollector] 消息处理失败:', msg && msg.type, e);
+    try { sendResponse({ ok: false, reason: String((e && e.message) || e) }); } catch (_) { /* 通道已关闭 */ }
+  });
   return true;
 });
 
@@ -657,7 +605,7 @@ chrome.runtime.onInstalled.addListener(() => {
   setupContextMenus();
   setupAlarms();
   updateBadge();
-  addLog('info', 'X 收集器 v3.2.0 已安装');
+  addLog('info', `X 收集器 v${chrome.runtime.getManifest().version} 已安装`);
 });
 
 chrome.runtime.onStartup.addListener(() => {

@@ -1,0 +1,8 @@
+{
+  "name": "x-timeline-collector-liker",
+  "private": true,
+  "description": "开发用：运行单元测试（node >= 20）。扩展本身不需要构建，直接加载本目录即可。",
+  "scripts": {
+    "test": "node test/manifest.test.js && node test/follow.test.js && node test/diagnose.test.js && node test/downloader/lib.test.js && node test/downloader/inject.test.js && node --experimental-vm-modules --no-warnings test/downloader/bg.test.js && node --experimental-vm-modules --no-warnings test/downloader/batch.test.js && node --experimental-vm-modules --no-warnings test/coexist.test.js"
+  }
+}
