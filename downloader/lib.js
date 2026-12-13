@@ -378,7 +378,8 @@
   // ---------- 设置校验（导入配置用）----------
   // 白名单 + 类型 + 范围。不在表里的键（包括 enabled）一律忽略。
   const SETTINGS_SCHEMA = {
-    concurrency:    { t: "int", min: 1, max: 5 },
+    concurrency:    { t: "int", min: 1, max: 8 },
+    serialMode:     { t: "bool" },   // 串行：一次只下一张（并发=1）
     maxRetries:     { t: "int", min: 0, max: 10 },
     retryDelayMs:   { t: "int", min: 100, max: 60000 },
     failBreaker:    { t: "int", min: 0, max: 100 },

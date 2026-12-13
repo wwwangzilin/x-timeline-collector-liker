@@ -107,7 +107,7 @@ t("sanitizeSettings: 只收白名单键，限制范围，拒绝错误类型", ()
     concurrency: 99, maxRetries: -3, retryDelayMs: 1500.4, minDimension: "1000", useApi: false,
     rootFolder: "  pics\u0000  ", enabled: false, __proto__: { evil: 1 }, constructor: "x", unknownKey: 1, userBlock: 123,
   });
-  assert.strictEqual(r.patch.concurrency, 5);
+  assert.strictEqual(r.patch.concurrency, 8);   // 上限从 5 提到 8
   assert.strictEqual(r.patch.maxRetries, 0);
   assert.strictEqual(r.patch.retryDelayMs, 1500);
   assert.strictEqual(r.patch.useApi, false);

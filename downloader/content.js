@@ -414,6 +414,9 @@
           <label><input type="checkbox" id="xidl-retweet"> 跳过转推</label>
           <label title="同时下载视频和 GIF（mp4，体积大）。需要接口模式"><input type="checkbox" id="xidl-video"> 视频/GIF</label>
         </div>
+        <label class="xidl-chk" title="一次只下一张，求稳、不易被限流；速度比并发慢">
+          <input type="checkbox" id="xidl-serial"> 串行下载（并发=1）
+        </label>
         <div class="xidl-row2">
           <label title="读取 X 的接口响应：多图推文取全、有发布时间、尺寸直接可用。关掉则只用页面元素"><input type="checkbox" id="xidl-api"> 接口模式</label>
           <label title="与采集器共用作者黑/白名单（popup 里设置，右键菜单加的名单也生效）"><input type="checkbox" id="xidl-share"> 共用采集器名单</label>
@@ -439,7 +442,7 @@
             <input id="xidl-maxper" type="number" min="0" placeholder="0">
           </label>
           <label class="xidl-num">并发
-            <input id="xidl-conc" type="number" min="1" max="5" placeholder="2">
+            <input id="xidl-conc" type="number" min="1" max="8" placeholder="2">
           </label>
         </div>
         <div class="xidl-actions2">
@@ -489,6 +492,7 @@
     maxage: panel.querySelector("#xidl-maxage"),
     maxper: panel.querySelector("#xidl-maxper"),
     conc: panel.querySelector("#xidl-conc"),
+    serial: panel.querySelector("#xidl-serial"),
     save: panel.querySelector("#xidl-save"),
     clearhist: panel.querySelector("#xidl-clearhist"),
     expIndex: panel.querySelector("#xidl-exp-index"),
@@ -529,6 +533,8 @@
     if (document.activeElement !== ui.maxage) ui.maxage.value = cfg.maxAgeDays || "";
     if (document.activeElement !== ui.maxper) ui.maxper.value = cfg.maxPerTweet || "";
     if (document.activeElement !== ui.conc) ui.conc.value = cfg.concurrency || 2;
+    ui.serial.checked = cfg.serialMode === true;
+    ui.conc.disabled = cfg.serialMode === true;   // 串行时并发数无意义，置灰
     if (ui.folderMode && document.activeElement !== ui.folderMode) {
       ui.folderMode.value = cfg.folderMode || (cfg.archiveByMonth ? "month" : "user");
     }
@@ -603,7 +609,8 @@
       minDimension: Number(ui.mindim.value) || 0,
       maxAgeDays: Number(ui.maxage.value) || 0,
       maxPerTweet: Number(ui.maxper.value) || 0,
-      concurrency: Math.max(1, Math.min(5, Number(ui.conc.value) || 2)),
+      concurrency: Math.max(1, Math.min(8, Number(ui.conc.value) || 2)),
+      serialMode: ui.serial.checked,
     };
     send({ type: "xidl:setSettings", patch });
     ui.tip.textContent = "已保存";

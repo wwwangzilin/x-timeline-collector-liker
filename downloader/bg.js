@@ -11,6 +11,7 @@ const L = globalThis.XIDL;
 const DEFAULTS = {
   enabled: true,
   concurrency: 2,
+  serialMode: false,       // 串行下载：强制并发=1。并发过高被限流时用它求稳
   maxRetries: 2,
   retryDelayMs: 1500,
   failBreaker: 8,          // 连续失败多少次自动暂停；0 = 关闭熔断
@@ -433,7 +434,10 @@ function syncUi() {
 function pump() {
   syncUi();
   if (paused || settings.enabled === false) { syncAlarm(); return; }
-  const limit = Math.max(1, Math.min(5, Number(settings.concurrency) || 1));
+  // 串行模式优先；否则 1-8（Chrome 对同一站点约 6 条连接，超过 8 收益很低）
+  const limit = settings.serialMode === true
+    ? 1
+    : Math.max(1, Math.min(8, Number(settings.concurrency) || 1));
   const now = Date.now();
 
   // 运行时段：时段外不下载，每分钟探一次（跨到时段内自动恢复）

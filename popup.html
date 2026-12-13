@@ -75,7 +75,8 @@
       <div class="row"><label for="dl_folderMode">文件夹结构</label><select id="dl_folderMode"><option value="user">按用户名分</option><option value="flat">全部放一起</option><option value="month">同人按月分</option></select></div>
       <div class="row"><label for="dl_rootFolder">保存目录</label><input type="text" id="dl_rootFolder" placeholder="X图片"></div>
       <div class="row"><label for="dl_filenameTemplate">文件名模板</label><input type="text" id="dl_filenameTemplate" placeholder="{tweetId}_{mediaId}"></div>
-      <div class="row"><label for="dl_concurrency">并发(1-5)</label><input type="number" id="dl_concurrency" min="1" max="5"></div>
+      <div class="row"><label for="dl_concurrency">并发(1-8)</label><input type="number" id="dl_concurrency" min="1" max="8"></div>
+      <div class="row"><label for="dl_serialMode" title="一次只下一张；被限流时更稳，但更慢">串行下载（并发=1）</label><input type="checkbox" id="dl_serialMode"></div>
     </div>
   </details>
   <details class="sec">

@@ -268,7 +268,7 @@ const fakeFetch = (sizes) => async (url) => {
   await t("设置校验：setSettings 的非法值被限制/忽略", async () => {
     const env = await makeEnv(makeShared());
     const r = await env.send({ type: "xidl:setSettings", patch: { concurrency: 99, minDimension: -5, rootFolder: 123, evil: 1 } });
-    assert.strictEqual(r.state.settings.concurrency, 5);
+    assert.strictEqual(r.state.settings.concurrency, 8);   // 上限已从 5 提到 8（Chrome 同站约 6 连接）
     assert.strictEqual(r.state.settings.minDimension, 0);
     assert.strictEqual(r.state.settings.rootFolder, "X图片");
     assert.ok(!("evil" in r.state.settings));
@@ -507,6 +507,39 @@ const fakeFetch = (sizes) => async (url) => {
     assert.strictEqual(s.settings.folderMode, "flat");
     const bad = await env.send({ type: "xidl:setSettings", patch: { folderMode: "乱写" } });
     assert.strictEqual(bad.state.settings.folderMode, "flat", "非法值不覆盖");
+  });
+
+  await t("串行模式：serialMode=true 时一次只下一张（并发 5 也不并行）", async () => {
+    const env = await makeEnv(makeShared());
+    await env.send({ type: "xidl:setSettings", patch: { concurrency: 5, serialMode: true } });
+    await env.send({ type: "xidl:enqueue", items: ["S1", "S2", "S3", "S4"].map(env.item) });
+    await sleep(40);
+    assert.strictEqual(env.calls.download.length, 1, "串行：只应有 1 个下载请求");
+    await env.finish(env.calls.download[0].id, "complete");
+    await sleep(40);
+    assert.strictEqual(env.calls.download.length, 2, "完成一张后再下一张");
+  });
+
+  await t("并发上限提到 8：concurrency=8 能同时起 8 张", async () => {
+    const env = await makeEnv(makeShared());
+    await env.send({ type: "xidl:setSettings", patch: { concurrency: 8, serialMode: false } });
+    const ids = Array.from({ length: 12 }, (_, i) => "C" + i);
+    await env.send({ type: "xidl:enqueue", items: ids.map(env.item) });
+    await sleep(50);
+    assert.strictEqual(env.calls.download.length, 8, "并发 8：应同时启动 8 个");
+  });
+
+  await t("并发超 8 被夹到 8；串行关掉后恢复并发", async () => {
+    const env = await makeEnv(makeShared());
+    const a = await env.send({ type: "xidl:setSettings", patch: { concurrency: 99 } });
+    assert.strictEqual(a.state.settings.concurrency, 8, "上限夹到 8");
+    await env.send({ type: "xidl:setSettings", patch: { serialMode: true } });
+    await env.send({ type: "xidl:enqueue", items: ["P1", "P2"].map(env.item) });
+    await sleep(40);
+    assert.strictEqual(env.calls.download.length, 1, "串行：1 张");
+    await env.send({ type: "xidl:setSettings", patch: { serialMode: false } });
+    await sleep(40);
+    assert.strictEqual(env.calls.download.length, 2, "关掉串行后立即并行");
   });
 
   console.log(`\nbg: ${n} 项通过${process.exitCode ? "，有失败" : ""}`);
